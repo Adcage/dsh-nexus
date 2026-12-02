@@ -1,0 +1,60 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+# 最小权限：工作流只读仓库内容，任何步骤都拿不到写权限，
+# 外部 PR 也就无法通过 GITHUB_TOKEN 改代码或发版。
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # 与平台无关的部分放在 Linux 上，反馈最快。
+  # 关键一条是 lib/ 同步检查：lib/ 是随源码提交的构建产物，用户用 git+https 直装时
+  # 执行的就是它。这条门同时挡住「改了 src 忘提交 lib」和「只偷偷改 lib 不动 src」。
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm typecheck
+      - run: pnpm build
+      - name: lib/ 必须与源码构建结果一致
+        run: |
+          if [ -n "$(git status --porcelain -- lib/)" ]; then
+            echo "::error::lib/ 与 src/ 不同步。本地执行 pnpm build 后把 lib/ 一起提交。"
+            git status --porcelain -- lib/
+            git --no-pager diff --stat -- lib/
+            exit 1
+          fi
+
+  # 测试走 Windows：本项目的进程/终端/引擎用例按 win32 分支编写，
+  # test:windows 还需要真实的 Git Bash / ConPTY / pwsh。
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test
+      - run: pnpm test:windows
