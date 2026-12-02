@@ -23,6 +23,7 @@ import { SessionId } from '@deepseek-ai/dsh-session'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { SessionId as SessionIdValue } from '@deepseek-ai/dsh-session'
 import { createToolHarness, type ToolHarness } from '../support/harness.ts'
+import { executeOnce } from '../support/execute.ts'
 import { NexusError } from '../../src/runtime/errors.ts'
 import { requireOwner } from '../../src/runtime/owner.ts'
 
@@ -118,7 +119,7 @@ describe('requireOwner', () => {
       const observation: OwnerObservation = { allocations: 0 }
       registerOwnerProbe(harness, observation)
 
-      const result = await harness.ctx.tools.execute({
+      const result = await executeOnce(harness.ctx, {
         callId: ToolCallId('agentless-call'),
         name: 'owner_probe',
         arguments: {},

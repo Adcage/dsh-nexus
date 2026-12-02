@@ -34,6 +34,7 @@ import * as ForkProvider from '@deepseek-ai/dsh-subagent-fork-in-process'
 import * as PersistenceJsonl from '@deepseek-ai/dsh-session-persistence-jsonl'
 import SqliteSessionQueryEngine from '@deepseek-ai/dsh-session-query-sqlite'
 import WorkingDirectory from '@deepseek-ai/dsh-working-directory'
+import { executeOnce } from './execute.ts'
 import {
   mountAgentLoopTestDependencies,
   mountAgentLoopTestHarness,
@@ -244,7 +245,7 @@ export async function mountSubagentHarness(options: SubagentHarnessOptions = {})
     },
     call(name, args, agent) {
       callCount += 1
-      return ctx.tools.execute({
+      return executeOnce(ctx, {
         callId: ToolCallId(`harness-call-${callCount}`),
         name,
         arguments: args,

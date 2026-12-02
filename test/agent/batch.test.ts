@@ -23,6 +23,7 @@ import { DEFAULT_SETTINGS, WAIT_MAX_MS } from '../../src/runtime/defaults.ts'
 import { createAgentTool } from '../../src/agent/tool.ts'
 import { createWriteCoordinator } from '../../src/agent/coordination.ts'
 import { registerChildPolicy } from '../../src/agent/policy.ts'
+import { executeOnce } from '../support/execute.ts'
 import { mountNexusStoreFixture, type NexusStoreFixture } from '../support/fixtures.ts'
 import { mountSubagentHarness, waitFor, type SubagentHarness } from '../support/agent-harness.ts'
 
@@ -82,7 +83,7 @@ async function openCase(options: { hold?: boolean | 'children' } = {}): Promise<
     parent,
     bodies,
     call: (args, signal) =>
-      harness.ctx.tools.execute({
+      executeOnce(harness.ctx, {
         callId: ToolCallId(`batch-call-${callCount++}`),
         name: 'agent',
         arguments: args,
@@ -358,10 +359,20 @@ describe('parallel versus sequence write coordination', () => {
   it('does not start the next item when the selected child could not be released', async () => {
     const testCase = await openCase({ hold: 'children' })
     const { harness } = testCase
-    const original = SubagentRuntime.prototype.drainChildren
-    SubagentRuntime.prototype.drainChildren = function refuseDrain(): Promise<void> {
-      return Promise.reject(new SubagentError('simulated teardown failure for the selected child', 'ACTIVATION_TEARDOWN_FAILED'))
-    }
+    // The targeted release is the activation's own `dispose`, so the fault is
+    // injected by handing back an activation that refuses to be released.
+    const original = SubagentRuntime.prototype.startActivation
+    SubagentRuntime.prototype.startActivation = async function refuseDispose(
+      this: SubagentRuntime,
+      spec: Parameters<typeof SubagentRuntime.prototype.startActivation>[0],
+    ) {
+      const activation = await original.call(this, spec)
+      return {
+        ...activation,
+        dispose: () =>
+          Promise.reject(new SubagentError('simulated teardown failure for the selected child', 'ACTIVATION_TEARDOWN_FAILED')),
+      }
+    } as unknown as typeof SubagentRuntime.prototype.startActivation
     try {
       const batch = testCase.call({
         action: 'batch',
@@ -383,7 +394,7 @@ describe('parallel versus sequence write coordination', () => {
       expect(items[1]?.code).toBe('RESOURCE_NOT_AVAILABLE')
       expect(childRequests()).toHaveLength(1)
     } finally {
-      SubagentRuntime.prototype.drainChildren = original
+      SubagentRuntime.prototype.startActivation = original
     }
   })
 })

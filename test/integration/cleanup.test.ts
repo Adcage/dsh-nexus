@@ -25,6 +25,7 @@ import * as presetEntry from '../../src/preset/index.ts'
 import { WEB_SESSION_MAX_DOCUMENTS } from '../../src/runtime/defaults.ts'
 import type { NexusRuntime } from '../../src/runtime/service.ts'
 import { mountPresetHarness, PRESET_ROUTE, type PresetHarness } from '../support/preset-harness.ts'
+import { toolSchemas } from '../support/tools.ts'
 
 /** Second preset definition id, composing the same accepted Nexus definition. */
 const SECOND_GENERATION_ID = 'nexus-secondary'
@@ -52,8 +53,7 @@ function valueOf<T>(result: ToolExecutionResult): T {
 
 /** Tool names currently registered in the host realm. */
 function hostToolNames(harness: PresetHarness): string[] {
-  return harness.ctx.tools
-    .schemas()
+  return toolSchemas(harness.ctx.tools)
     .map((schema) => schema.name)
     .sort()
 }
@@ -322,20 +322,20 @@ describe('lifecycle and cleanup', () => {
       // impossible without the declared service.
       await new Promise((resolve) => setTimeout(resolve, 50))
       expect(activated).toBe(false)
-      expect(cold.tools.schemas()).toEqual([])
+      expect(toolSchemas(cold.tools)).toEqual([])
 
       // Supplying the real runtime service lets the same row activate, and it
       // joins the one live runtime instead of opening another.
       cold.provide('nexusRuntime', runtime)
       await row
       expect(activated).toBe(true)
-      const names = cold.tools.schemas().map((schema) => schema.name)
+      const names = toolSchemas(cold.tools).map((schema) => schema.name)
       for (const tool of NEXUS_TOOLS) expect(names).toContain(tool)
 
       // Unloading that generation withdraws its own registrations and leaves the
       // shared runtime serving the host generation.
       await (row as unknown as { dispose(): Promise<void> }).dispose()
-      expect(cold.tools.schemas()).toEqual([])
+      expect(toolSchemas(cold.tools)).toEqual([])
       expect(harness.ctx.get('nexusRuntime')).toBe(runtime)
       expect(runtime.getSettings().value).toBeDefined()
     } finally {

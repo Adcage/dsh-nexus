@@ -22,6 +22,7 @@ import { describe, expect, it } from 'vitest'
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools'
 import { NEXUS_PRESET_ID } from '../../src/preset/definition.ts'
 import { mountPresetHarness, type PresetHarness } from '../support/preset-harness.ts'
+import { toolSchemas } from '../support/tools.ts'
 
 /** The six tools the Nexus preset owns. */
 const NEXUS_CORE = ['read', 'write', 'edit', 'shell', 'web', 'agent'] as const
@@ -292,18 +293,18 @@ describe('nexus preset composition', () => {
   it('repeats activation and unload without growing the registries', async () => {
     const harness = await mountPresetHarness({})
     try {
-      const baseline = harness.ctx.tools.schemas().map((schema) => schema.name).sort()
+      const baseline = toolSchemas(harness.ctx.tools).map((schema) => schema.name).sort()
       expect(baseline).not.toContain('read')
 
       await harness.startNexus()
-      const first = harness.ctx.tools.schemas().map((schema) => schema.name).sort()
+      const first = toolSchemas(harness.ctx.tools).map((schema) => schema.name).sort()
       const firstAgent = await harness.createAgent('nexus-repeat-a', NEXUS_PRESET_ID)
       await harness.runTurn(firstAgent, 'first')
       expect(harness.toolNamesOf(firstAgent)).toContain('read')
       const firstRuntime = harness.runtime
 
       await harness.stopNexus()
-      expect(harness.ctx.tools.schemas().map((schema) => schema.name).sort()).toEqual(baseline)
+      expect(toolSchemas(harness.ctx.tools).map((schema) => schema.name).sort()).toEqual(baseline)
       expect(harness.ctx.get('nexusRuntime')).toBeUndefined()
       // The host-fiber unload drains the generation's shell surface and the
       // host-registered terminal backends in one ordered teardown: a clean
@@ -316,13 +317,13 @@ describe('nexus preset composition', () => {
       // A second generation over the same host composition: the definition is
       // registered again and serves a new session.
       await harness.startNexus()
-      expect(harness.ctx.tools.schemas().map((schema) => schema.name).sort()).toEqual(first)
+      expect(toolSchemas(harness.ctx.tools).map((schema) => schema.name).sort()).toEqual(first)
       const secondAgent = await harness.createAgent('nexus-repeat-b', NEXUS_PRESET_ID)
       await harness.runTurn(secondAgent, 'second')
       expect(harness.toolNamesOf(secondAgent)).toContain('read')
 
       await harness.stopNexus()
-      expect(harness.ctx.tools.schemas().map((schema) => schema.name).sort()).toEqual(baseline)
+      expect(toolSchemas(harness.ctx.tools).map((schema) => schema.name).sort()).toEqual(baseline)
     } finally {
       await harness.dispose()
     }
@@ -399,7 +400,7 @@ describe('nexus preset composition', () => {
       // registry at all, and a Nexus caller cannot be reached by a stale handle.
       const throughStandard = await harness.call('read', { path: 'AGENTS.md' }, standardAgent)
       expect(throughStandard.isError).toBe(true)
-      const definitions = harness.ctx.tools.schemas().map((schema) => schema.name as ToolDefinition['name'])
+      const definitions = toolSchemas(harness.ctx.tools).map((schema) => schema.name as ToolDefinition['name'])
       expect(definitions).not.toContain('read')
     } finally {
       await harness.dispose()

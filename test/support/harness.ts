@@ -37,6 +37,8 @@ import {
   mountAgentLoopTestHarness,
   provideWorkingDirectoryFixture,
 } from '@deepseek-ai/dsh-agent-loop-testkit'
+import { executeOnce } from './execute.ts'
+import { toolSchemas } from './tools.ts'
 import {
   createOwner,
   FsDouble,
@@ -226,7 +228,7 @@ export async function createToolHarness(options: ToolHarnessOptions = {}): Promi
     subprocess,
     async call(name, args = {}) {
       callCount += 1
-      return ctx.tools.execute({
+      return executeOnce(ctx, {
         callId: ToolCallId(`harness-call-${callCount}`),
         name,
         arguments: args,
@@ -253,7 +255,7 @@ export async function createToolHarness(options: ToolHarnessOptions = {}): Promi
       )
       try {
         callCount += 1
-        const result = await ctx.tools.execute({
+        const result = await executeOnce(ctx, {
           callId: ToolCallId(`harness-capture-${callCount}`),
           name: 'harness_capture_execution',
           arguments: {},
@@ -283,7 +285,7 @@ export async function createToolHarness(options: ToolHarnessOptions = {}): Promi
 function assertNoLeftovers(ctx: Context): void {
   const tools = ctx.get('tools')
   if (tools !== undefined) {
-    const remaining = tools.schemas()
+    const remaining = toolSchemas(tools)
     if (remaining.length > 0) {
       throw new Error(
         `harness leaks ${remaining.length} tool registration(s): ${remaining.map((schema) => schema.name).join(', ')}`,

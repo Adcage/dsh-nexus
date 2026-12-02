@@ -14,7 +14,7 @@ import { NexusError } from '../runtime/errors.ts'
 import type { NexusRuntime } from '../runtime/service.ts'
 import { NEXUS_DOMAIN_NAME, runtimeSettingsSchema } from '../storage/domain.ts'
 import { guardConsoleRequest, guardConsoleWrite, HttpError, readConsoleJson } from './guards.ts'
-import { inspectBackendRegistrations, inspectModelProviders, createModelInspector } from './capabilities.ts'
+import { inspectBackendRegistrations, inspectModelProviders, createModelInspector, createSubagentProviderRegistry } from './capabilities.ts'
 
 const saveShape = z.strictObject({ value: z.unknown(), expectedHash: z.string().min(1) })
 const previewShape = z.strictObject({ library: z.unknown(), selection: z.array(z.string()) })
@@ -75,6 +75,7 @@ export function registerRoutes(ctx: Context, runtime: NexusRuntime): () => void 
   const token = randomBytes(32).toString('hex')
   const closing = new AbortController()
   const inspectModelIds = createModelInspector(ctx)
+  const subagentProviders = createSubagentProviderRegistry(ctx)
   let unregister: (() => void) | undefined
   let detachRuntime: (() => void) | undefined
   let disposed = false
@@ -165,7 +166,7 @@ export function registerRoutes(ctx: Context, runtime: NexusRuntime): () => void 
           assertAvailable()
         } else {
           result = { csrfToken: token, verification: 'unverified', registered: { consoleApi: true, nexusRuntime: true },
-            backendRegistrations: inspectBackendRegistrations(ctx),
+            backendRegistrations: inspectBackendRegistrations(ctx, subagentProviders),
             providers: inspectModelProviders(ctx),
             diagnostics: ['Registration only; OS backends, providers, accounts and GUI have not been verified.'],
             settingsLocation: { namespace: 'dsh-nexus', domain: NEXUS_DOMAIN_NAME }, basePrompt: BASE_PROMPT } satisfies ConsoleCapabilities

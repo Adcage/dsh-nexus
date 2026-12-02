@@ -32,6 +32,7 @@ import { NEXUS_DOMAIN } from '../../src/storage/domain.ts'
 import { openNexusStore, type NexusStore } from '../../src/storage/store.ts'
 import type { ChildPolicy, PromptModule, PromptSnapshot, RuntimeSettings, WebDocument } from '../../src/protocol.ts'
 import { createToolHarness } from '../support/harness.ts'
+import { withBatchDelete, type PartialKvUnit } from '../support/kv.ts'
 
 /** A refusal raised at the medium boundary; the store must not rewrite it. */
 class StorageWriteFailure extends Error {
@@ -74,7 +75,7 @@ function createControlledMedium(root: string): ControlledMedium {
   const kv: KvFacet = {
     async open(descriptor: KvUnitDescriptor): Promise<KvUnit> {
       const unit = await innerKv.open(descriptor)
-      return {
+      const fake: PartialKvUnit = {
         loadAll: () => unit.loadAll(),
         async putRecord(table, key, value) {
           if (failingTable === table) {
@@ -88,6 +89,7 @@ function createControlledMedium(root: string): ControlledMedium {
         setGlobal: (value) => unit.setGlobal(value),
         close: () => unit.close(),
       }
+      return withBatchDelete(fake, { inner: unit })
     },
   }
 

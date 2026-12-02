@@ -4,8 +4,22 @@
 
 - 包名 / 宿主行 id / client 注册 id / 设置命名空间：`dsh-nexus`
 - 预设 id / 显示名：`nexus` / `Nexus`
-- 目标运行时：DSH `0.2.1-rc.2`（见 `package.json` 的 `engines.dsh`）
+- 目标运行时：DSH `0.2.2-rc.5`（主基线，见 `package.json` 的 `engines.dsh`）；兼容 `0.2.1-rc.2` 与 `0.2.3-alpha.x`
 - 不改原生 `standard` 预设，不建第二套装配平台
+
+### 支持的 DSH 版本
+
+同一份产物服务三条宿主版本线，差异集中在 `src/agent/host-compat.ts`（能力探测，不读版本号）：
+
+| 版本 | 状态 | 验证 |
+| --- | --- | --- |
+| `0.2.2-rc.5` | 主基线，`devDependencies` 锁定 | typecheck + build + 674 用例 |
+| `0.2.1-rc.2` | 兼容窗口内 | `src/` typecheck + build |
+| `0.2.3-alpha.x` | 预览线 | `src/` + 测试源码 typecheck + build |
+
+`0.2.3` 转正式版后，兼容窗口改为 `0.2.2`/`0.2.3`；设计取舍见 `docs/plans/2026-12-02-dsh-version-compat-design.md`。
+
+升级 DSH 依赖时必须删除 `pnpm-lock.yaml` 与 `node_modules` 重装，否则会留下混合版本并在运行期报 `TOOL_RUNTIME_SCHEDULER` 一类缺失导出。
 
 ## 安装
 
@@ -126,6 +140,7 @@ dsh plugin --profile <profile> add <绝对路径>/dist/dsh-nexus-<version>.tgz
 | 层 | 命令 | 证明内容 |
 | --- | --- | --- |
 | 静态 | `pnpm verify:runtime` | 包身份、patch 行、client 注册、脚本接线 |
+| 版本矩阵 | `pnpm check:matrix` | 三条宿主版本线各自 typecheck + build（临时副本，需联网安装，不进默认门禁） |
 | 类型 + 构建 | `pnpm typecheck` / `pnpm build` | 宿主与浏览器两份类型、三份构建产物 |
 | 离线行为 | `pnpm test` | 工具、存储、提示词、控制台逻辑（不需要 Profile、进程或网络） |
 | 集成 | `pnpm test:integration` | 真实 Cordis 组合、原生注册表、受控模型请求组装 |

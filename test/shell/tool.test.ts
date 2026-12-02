@@ -60,6 +60,8 @@ import {
   type SubprocessDoubleOptions,
 } from '../support/fixtures.ts'
 import { createToolHarness, type ToolHarness } from '../support/harness.ts'
+import { toolSchemas } from '../support/tools.ts'
+import { executeOnce } from '../support/execute.ts'
 
 /** Absolute working directory for every case; never a relative host path. */
 const CWD = process.cwd()
@@ -349,7 +351,7 @@ async function openShell(options: ShellOptions = {}): Promise<ShellFixture> {
     config,
     async call(args, signal = harness.owner.signal) {
       callSequence += 1
-      return harness.ctx.tools.execute({
+      return executeOnce(harness.ctx, {
         callId: ToolCallId(`shell-tool-${callSequence}`),
         name: 'shell',
         arguments: args,
@@ -520,7 +522,7 @@ interface ShellValue {
 describe('shell tool contract', () => {
   it('puts shell dialect guidance before the action list in the model-facing description', async () => {
     const shell = await openShell()
-    const schema = shell.harness.ctx.tools.schemas().find((tool) => tool.name === 'shell')
+    const schema = toolSchemas(shell.harness.ctx.tools).find((tool) => tool.name === 'shell')
     const introduction = schema?.description.split('Modes:')[0]
 
     expect(introduction).toMatch(/Bash syntax even on Windows/i)
@@ -532,7 +534,7 @@ describe('shell tool contract', () => {
 
   it('documents engine syntax and the configurable default without inferring CMD from Windows', async () => {
     const shell = await openShell({ config: PWSH_CONFIG })
-    const schema = shell.harness.ctx.tools.schemas().find((tool) => tool.name === 'shell')
+    const schema = toolSchemas(shell.harness.ctx.tools).find((tool) => tool.name === 'shell')
 
     expect(schema?.parameters).toMatchObject({
       properties: {
@@ -548,7 +550,7 @@ describe('shell tool contract', () => {
 
   it('recommends cwd instead of embedded cd commands for Windows paths and paths containing spaces', async () => {
     const shell = await openShell()
-    const schema = shell.harness.ctx.tools.schemas().find((tool) => tool.name === 'shell')
+    const schema = toolSchemas(shell.harness.ctx.tools).find((tool) => tool.name === 'shell')
 
     expect(schema?.description).toMatch(/Prefer cwd.*instead of embedding cd/i)
     expect(schema?.parameters).toMatchObject({
@@ -563,7 +565,7 @@ describe('shell tool contract', () => {
 
   it('describes the command shorthand before the action list and shows a complete run example', async () => {
     const shell = await openShell()
-    const schema = shell.harness.ctx.tools.schemas().find((tool) => tool.name === 'shell')
+    const schema = toolSchemas(shell.harness.ctx.tools).find((tool) => tool.name === 'shell')
     const introduction = schema?.description.split('Modes:')[0]
 
     expect(introduction).toContain('{"command":"ls -la"}')
@@ -573,7 +575,7 @@ describe('shell tool contract', () => {
 
   it('declares no required parameter so a command-only call passes argument validation', async () => {
     const shell = await openShell()
-    const schema = shell.harness.ctx.tools.schemas().find((tool) => tool.name === 'shell')
+    const schema = toolSchemas(shell.harness.ctx.tools).find((tool) => tool.name === 'shell')
     const parameters = schema?.parameters as { required?: string[]; properties: Record<string, unknown> }
 
     expect(parameters.required).toBeUndefined()
@@ -610,7 +612,7 @@ describe('shell tool contract', () => {
 
   it('explains that open creates a terminal without running a command and is then driven by send and close', async () => {
     const shell = await openShell()
-    const description = shell.harness.ctx.tools.schemas().find((tool) => tool.name === 'shell')?.description
+    const description = toolSchemas(shell.harness.ctx.tools).find((tool) => tool.name === 'shell')?.description
 
     expect(description).toMatch(/open \(create a persistent interactive terminal; it runs no command/i)
     expect(description).toMatch(/send\/read/i)
@@ -620,7 +622,7 @@ describe('shell tool contract', () => {
 
   it('distinguishes a terminal stop from a process stop and explains the terminal display name', async () => {
     const shell = await openShell()
-    const schema = shell.harness.ctx.tools.schemas().find((tool) => tool.name === 'shell')
+    const schema = toolSchemas(shell.harness.ctx.tools).find((tool) => tool.name === 'shell')
 
     expect(schema?.description).toMatch(/the terminal stays open/i)
     expect(schema?.parameters).toMatchObject({
@@ -702,7 +704,7 @@ describe('shell tool contract', () => {
     // A live Agent from another session is not authorized for either family.
     const foreign = await shell.harness.ctx.agents.create({ sessionId: SessionId('shell-tool-foreign') })
     for (const resourceId of [processId, terminalId]) {
-      const denied = await shell.harness.ctx.tools.execute({
+      const denied = await executeOnce(shell.harness.ctx, {
         callId: ToolCallId(`shell-tool-foreign-${resourceId}`),
         name: 'shell',
         arguments: { mode: 'status', resourceId },
@@ -719,7 +721,7 @@ describe('shell tool contract', () => {
     const primary = await openShell({ sessionId: staleSession, script: () => ({ staysOpen: true }) })
     const stale = await openShell({ sessionId: staleSession, backends: [] })
     const owned = valueOf(await primary.call({ mode: 'run', command: 'owned', background: true }))
-    const staleCall = await stale.harness.ctx.tools.execute({
+    const staleCall = await executeOnce(stale.harness.ctx, {
       callId: ToolCallId('shell-tool-stale-call'),
       name: 'shell',
       arguments: { mode: 'status', resourceId: owned.process!.resourceId },
@@ -1315,7 +1317,7 @@ describe('shell policy facts and composition', () => {
     open.push(harness)
     harness.ctx.tools.register(createShellTool(harness.ctx, () => BASH_CONFIG))
     callSequence += 1
-    const run = await harness.ctx.tools.execute({
+    const run = await executeOnce(harness.ctx, {
       callId: ToolCallId(`shell-tool-${callSequence}`),
       name: 'shell',
       arguments: { mode: 'run', command: 'echo hi', background: true },
@@ -1324,7 +1326,7 @@ describe('shell policy facts and composition', () => {
     })
     expectCode(run, 'UNSUPPORTED_CAPABILITY')
 
-    const terminal = await harness.ctx.tools.execute({
+    const terminal = await executeOnce(harness.ctx, {
       callId: ToolCallId(`shell-tool-${callSequence}-open`),
       name: 'shell',
       arguments: { mode: 'open' },

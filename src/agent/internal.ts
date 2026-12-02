@@ -22,9 +22,12 @@
  * session's own route.
  *
  * Lifecycle truth comes from native facts: `interrupt` only acknowledges the
- * cancellation request, `stop` awaits the targeted native drain and reports the
- * confirmed release, and `read`/`status` are built from the child's durable log
+ * cancellation request, `stop` awaits the targeted native release and reports
+ * the confirmed one, and `read`/`status` are built from the child's durable log
  * (`turn/end` reasons) rather than from an inferred idle state.
+ *
+ * Every native call goes through `host-compat.ts`, which adapts the 0.2.1 and
+ * 0.2.2+ subagent surfaces by capability probe instead of by version number.
  *
  * @module dsh-nexus/agent/internal
  */
@@ -53,6 +56,7 @@ import { NexusError } from '../runtime/errors.ts'
 import type { CallOwner } from '../runtime/owner.ts'
 import type { ChildPolicy, RuntimeSettings } from '../protocol.ts'
 import type { NexusStore } from '../storage/store.ts'
+import { countLiveChildren, listDirectChildren, releaseChild, startChild } from './host-compat.ts'
 import { admitChildPolicy, type ChildAccess } from './policy.ts'
 import type { WriteCoordinator } from './coordination.ts'
 import { takeUtf8Prefix } from '../shell/output.ts'
@@ -404,6 +408,16 @@ export function createChildRuntime(ctx: Context, options: ChildRuntimeOptions): 
   const { store, coordinator, settings } = options
   let pendingStarts = 0
 
+  /**
+   * Activations this runtime started, keyed by child id.
+   *
+   * 0.2.2 removed the targeted drain, so an activation handle is the only
+   * per-child release the runtime publishes. It is kept for the lifetime of the
+   * tool instance, which covers a child that settled but stayed resident; a
+   * child started by an earlier instance simply has no handle here.
+   */
+  const activations = new Map<SessionId, SubagentActivation>()
+
   /** Reject a caller that is not the exact live Agent of its session. */
   const assertLiveCaller = (owner: CallOwner): void => {
     const live = ctx.get('agents')?.get(owner.sessionId)
@@ -424,12 +438,7 @@ export function createChildRuntime(ctx: Context, options: ChildRuntimeOptions): 
       AGENT_MAX_CONCURRENCY,
     )
     const agents = ctx.get('agents')
-    let live = 0
-    if (agents !== undefined) {
-      for (const agent of agents.list()) {
-        if (agents.isOwnedBy(agent.id, owner.agent)) live += 1
-      }
-    }
+    const live = agents === undefined ? 0 : countLiveChildren(ctx.subagents, agents, owner.agent)
     const inUse = live + pendingStarts
     if (inUse >= limit) {
       throw new NexusError(
@@ -523,19 +532,16 @@ export function createChildRuntime(ctx: Context, options: ChildRuntimeOptions): 
       ...(route.model === undefined ? {} : { model: route.model }),
     }
     try {
-      const activation = await ctx.subagents.startActivation({
+      const activation = await startChild(ctx.subagents, {
         provider,
         label,
         childId,
-        request: {
-          prompt: childPrompt(input),
-          parent: owner.agent,
-          cwd: admitted.policy.cwd,
-          maxDepth,
-          ...(route.provider === undefined && route.model === undefined ? {} : { agentOptions }),
-        },
+        prompt: childPrompt(input),
+        parent: owner.agent,
+        cwd: admitted.policy.cwd,
+        maxDepth,
+        ...(route.provider === undefined && route.model === undefined ? {} : { agentOptions }),
         signal: owner.signal,
-        delivery: 'parent',
       })
       return { access: admitted.policy.access, cwd: admitted.policy.cwd, activation }
     } catch (error) {
@@ -589,6 +595,8 @@ export function createChildRuntime(ctx: Context, options: ChildRuntimeOptions): 
       } finally {
         pendingStarts -= 1
       }
+      // Retain the handle before reporting success: `stop` needs it on 0.2.2+.
+      activations.set(childId, launched.activation)
       return {
         childId,
         label,
@@ -607,7 +615,7 @@ export function createChildRuntime(ctx: Context, options: ChildRuntimeOptions): 
       const agents = ctx.get('agents')
       let rows
       try {
-        rows = await ctx.subagents.listChildren(owner.sessionId, owner.signal)
+        rows = await listDirectChildren(ctx.subagents, owner)
       } catch (error) {
         throw translateNative(error, 'listing children')
       }
@@ -746,15 +754,17 @@ export function createChildRuntime(ctx: Context, options: ChildRuntimeOptions): 
       assertLiveCaller(owner)
       await ownedPolicy(store, owner, childId)
       try {
-        // Targeted drain: this waits until the selected activation released its
+        // Targeted release: this waits until the selected activation released its
         // execution handle and leaves the caller's other children untouched.
-        await ctx.subagents.drainChildren(owner.agent, [childId])
+        await releaseChild(ctx.subagents, owner, childId, activations.get(childId))
       } catch (error) {
         throw translateNative(error, `stopping child "${childId}"`)
       }
-      // The native drain is a no-op for an activation that is not resident, so
-      // it is not proof that a retained reservation was cleaned up. Report the
-      // scope still held by that child instead of claiming a release.
+      activations.delete(childId)
+      // A confirmed native release is not proof that a retained reservation was
+      // cleaned up: report the scope still held by that child instead of
+      // claiming a release. A child with no activation in this process was
+      // never resident here, so nothing was waiting to be released either.
       const scope = coordinator.scopeOf(childId)
       return scope === undefined ? { released: true } : { released: false, scopeRetained: scope.root }
     },

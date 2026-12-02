@@ -47,11 +47,16 @@ pnpm test:windows       # 真实 Git Bash / ConPTY / pwsh（Windows 必跑）
 pnpm test:integration   # 真实 DSH 服务 + 受控模型提供方
 pnpm verify:runtime     # 包身份与接线静态检查
 pnpm check              # typecheck + build + test（提交前的完整门）
+pnpm check:matrix       # 三条宿主版本线各跑 typecheck + build（临时副本，发版前跑）
 pnpm pack:plugin        # 先 check，再打 dist/dsh-nexus-<version>.tgz
 pnpm dev:profile        # 在项目内 .dev-home 里起一个隔离 profile（不碰日常 profile）
 ```
 
 **改完源码必须 `pnpm build` 并一起提交 `lib/`。** Git 直装不编译插件，`lib/` 旧了就等于发布旧代码。
+
+**跨版本分支只许写在 `src/agent/host-compat.ts`。** 宿主版本号在我们这侧没有可靠来源，判据一律是「能力在不在」（`typeof subagents.rootOf === 'function'` 一类），并在探测处注释它在哪个版本存在、哪个版本删除。测试侧的同类 seam 在 `test/support/{execute,native,tools,kv}.ts`：那里的探测要看**返回形状**，不要看某个函数在不在（0.2.2 既有 `schemas()` 又有 `getAll()`，靠 `typeof schemas === 'function'` 判断会误判并打挂 225 个用例）。
+
+**升 DSH 依赖必须删 `pnpm-lock.yaml` 与 `node_modules` 重装。** 沿用旧锁会把 `dsh-agent-loop` 这类间接宿主包留在旧版本，运行期报 `does not provide an export named 'TOOL_RUNTIME_SCHEDULER'`。
 
 ## 4. 三个 id 必须一致
 

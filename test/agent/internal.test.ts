@@ -27,6 +27,8 @@ import { registerChildPolicy } from '../../src/agent/policy.ts'
 import type { NexusStore } from '../../src/storage/store.ts'
 import { mountModelRoute, mountNexusStoreFixture, type NexusStoreFixture } from '../support/fixtures.ts'
 import { mountSubagentHarness, waitFor, type SubagentHarness } from '../support/agent-harness.ts'
+import { agentOptionsOf } from '../support/native.ts'
+import { toolSchemas } from '../support/tools.ts'
 
 /** One open case and everything it owns. */
 interface OpenCase {
@@ -96,7 +98,7 @@ function childIds(value: Record<string, unknown>): string[] {
 describe('model-facing delegation contract', () => {
   it('exposes no wait action or timeout parameter', async () => {
     const { harness } = await openCase()
-    const schema = harness.ctx.tools.schemas().find((tool) => tool.name === 'agent')
+    const schema = toolSchemas(harness.ctx.tools).find((tool) => tool.name === 'agent')
     expect(schema?.parameters).toMatchObject({
       properties: {
         action: { enum: ['start', 'list', 'status', 'read', 'message', 'interrupt', 'stop', 'continue', 'batch'] },
@@ -114,7 +116,7 @@ describe('model-facing delegation contract', () => {
 
   it('directs the parent to yield to completion notices instead of polling', async () => {
     const { harness } = await openCase()
-    const schema = harness.ctx.tools.schemas().find((tool) => tool.name === 'agent')
+    const schema = toolSchemas(harness.ctx.tools).find((tool) => tool.name === 'agent')
     expect(schema?.description).toContain('automatically notifies and wakes this session')
     expect(schema?.description).toContain('end your turn')
     expect(schema?.description).toContain('Do not sleep or repeatedly call list/status/read')
@@ -462,7 +464,7 @@ describe('child model route', () => {
       this: SubagentRuntime,
       spec: Parameters<typeof SubagentRuntime.prototype.startActivation>[0],
     ) {
-      attempts.push(spec.request.agentOptions)
+      attempts.push(agentOptionsOf(spec))
       return Promise.reject(new Error('provider no longer registered'))
     } as unknown as typeof SubagentRuntime.prototype.startActivation
     try {
@@ -652,7 +654,7 @@ async function captureStartRequests<T>(run: () => Promise<T>): Promise<{ readonl
     this: SubagentRuntime,
     spec: Parameters<typeof SubagentRuntime.prototype.startActivation>[0],
   ) {
-    agentOptions.push(spec.request.agentOptions)
+    agentOptions.push(agentOptionsOf(spec))
     return original.call(this, spec)
   } as unknown as typeof SubagentRuntime.prototype.startActivation
   try {

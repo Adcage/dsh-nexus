@@ -51,7 +51,9 @@ import type { CallOwner } from '../../src/runtime/owner.ts'
 import { resolveEngine, type ShellExecutionConfig, type ShellEngineSpec } from '../../src/shell/engines.ts'
 import { registerTerminalBackends } from '../../src/shell/terminals.ts'
 import { createShellSurface, createShellTool } from '../../src/shell/tool.ts'
+import { executeOnce } from '../support/execute.ts'
 import { pidAlive } from '../support/pid-liveness.ts'
+import { toolSchemas } from '../support/tools.ts'
 
 // ---------------------------------------------------------------------------
 // Host gate: this file is the Windows acceptance evidence, not a portable suite.
@@ -243,7 +245,7 @@ async function openWindowsShell(options: WindowsShellOptions = {}): Promise<Wind
     config,
     async call(args) {
       callCount += 1
-      return ctx.tools.execute({
+      return executeOnce(ctx, {
         callId: ToolCallId(`windows-call-${callCount}`),
         name: 'shell',
         arguments: args,
@@ -476,7 +478,7 @@ describe('real Windows shell acceptance', () => {
     const pidFile = join(cwd, 'child.pid')
     const shell = await openWindowsShell()
     const controller = new AbortController()
-    const run = shell.ctx.tools.execute({
+    const run = executeOnce(shell.ctx, {
       callId: ToolCallId('windows-cancel'),
       name: 'shell',
       arguments: { mode: 'run', command: `${windowsChild(pidFile, 60_000)} wait`, cwd },
@@ -644,7 +646,7 @@ describe('real Windows shell acceptance', () => {
     // owning scope is the only thing that can clean the live PTY up.
     await withBound(shell.retireGeneration(), 30_000, 'generation retirement')
     expect(shell.ctx.get('terminals')).toBeUndefined()
-    expect(shell.ctx.tools.schemas().map((schema) => schema.name)).not.toContain('shell')
+    expect(toolSchemas(shell.ctx.tools).map((schema) => schema.name)).not.toContain('shell')
     expect(await eventually(() => !pidAlive(shellPid), 20_000)).toBe(true)
   })
 

@@ -66,7 +66,7 @@ describe('dsh-nexus package identity', () => {
   })
 
   it('pins the runtime the package was built for', () => {
-    expect(manifest.engines.dsh).toBe('0.2.1-rc.2')
+    expect(manifest.engines.dsh).toBe('0.2.2-rc.5')
     expect(manifest.engines.node).toBe('>=22.17.0')
   })
 

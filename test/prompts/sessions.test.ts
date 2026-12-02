@@ -81,7 +81,6 @@ async function openPromptCase(library: PromptLibrary = { modules: [], defaultSel
     async createChild(parent, id) {
       const handle = await harness.ctx.agents.create({
         sessionId: SessionId(id),
-        parentAgent: parent,
         agentOptions: { provider: 'nexus-test', model: 'nexus-test-model' },
         meta: { cwd: harness.workspace, parentSession: parent.session.id, origin: 'subagent', delegationDepth: 1 },
       })

@@ -30,6 +30,7 @@ import {
   type WebDoubleOptions,
 } from '../support/fixtures.ts'
 import { createToolHarness, type ToolHarness } from '../support/harness.ts'
+import { executeOnce } from '../support/execute.ts'
 
 /** Every case fixture, disposed once after the suite. */
 const openCases: WebCase[] = []
@@ -108,7 +109,7 @@ async function createWebCase(
     settings,
     async call(args) {
       callSequence += 1
-      return harness.ctx.tools.execute({
+      return executeOnce(harness.ctx, {
         callId: ToolCallId(`web-tool-${callSequence}`),
         name: 'web',
         arguments: args,
@@ -652,7 +653,7 @@ describe('ownership', () => {
     const stale = Object.create(testCase.harness.owner.agent) as Agent
     expect(stale.id).toBe(testCase.harness.owner.sessionId)
 
-    const result = await testCase.harness.ctx.tools.execute({
+    const result = await executeOnce(testCase.harness.ctx, {
       callId: ToolCallId('web-stale'),
       name: 'web',
       arguments: { action: 'search', queries: ['alpha'] },

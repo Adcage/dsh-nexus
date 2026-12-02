@@ -23,6 +23,7 @@ import { resolveMutationPolicy } from '../../src/fs/policy.ts'
 import { createFsTools } from '../../src/fs/read.ts'
 import { DEFAULT_SETTINGS } from '../../src/runtime/defaults.ts'
 import { createToolHarness, type ToolHarness } from '../support/harness.ts'
+import { executeOnce } from '../support/execute.ts'
 
 /** Project-local cache directory; no test state leaves the checkout. */
 const CACHE_DIR = fileURLToPath(new URL('../../node_modules/.cache/dsh-nexus-test/', import.meta.url))
@@ -177,7 +178,7 @@ describe('Nexus observation gate', () => {
   it('refuses an agentless run before touching a file', async () => {
     const { harness, root } = await openPolicyHarness({ 'a.txt': 'alpha\n' })
 
-    const result = await harness.ctx.tools.execute({
+    const result = await executeOnce(harness.ctx, {
       callId: ToolCallId('agentless-write'),
       name: 'write',
       arguments: { path: 'a.txt', content: 'overwritten' },

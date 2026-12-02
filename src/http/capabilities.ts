@@ -62,15 +62,68 @@ export function createModelInspector(ctx: Context): (provider: string) => Promis
   }
 }
 
+/** Subagent provider names observed on the live registration scope.
+ *
+ * 0.2.1 enumerates providers directly (`list()`); 0.2.2 dropped the enumeration
+ * and publishes `subagent/provider-added` / `subagent/provider-removed` instead,
+ * so the names are accumulated from those events while the routes live. */
+export interface SubagentProviderRegistry {
+  /** Names this scope observed, in registration order. */
+  names(): readonly string[]
+}
+
+/**
+ * Track provider registrations on the scope the routes are registered on.
+ * @param ctx - the registration context.
+ * @returns a live view of the names seen so far.
+ */
+export function createSubagentProviderRegistry(ctx: Context): SubagentProviderRegistry {
+  const names = new Set<string>()
+  // 0.2.1 has neither event; subscribing through a structural shape keeps one
+  // source compiling against both hosts and is inert where they are not emitted.
+  const bus = ctx as unknown as { on(event: string, listener: (payload: unknown) => void): () => void }
+  ctx.effect(() => {
+    const stopAdded = bus.on('subagent/provider-added', (provider) => {
+      const name = (provider as { name?: unknown }).name
+      if (typeof name === 'string') names.add(name)
+    })
+    const stopRemoved = bus.on('subagent/provider-removed', (name) => {
+      if (typeof name === 'string') names.delete(name)
+    })
+    return () => { stopAdded(); stopRemoved() }
+  })
+  return { names: () => [...names] }
+}
+
+/** Registered provider names on either supported host line.
+ *
+ * The enumeration is preferred where it exists. Otherwise the names observed
+ * through the provider events are reported, and only when nothing has been
+ * observed yet do the in-process names Nexus itself resolves stand in, so a card
+ * read before a late registration still names the delegation paths. */
+function inspectSubagentProviders(
+  service: { list?(): readonly string[]; getProvider(name: string): unknown },
+  registry: SubagentProviderRegistry,
+): readonly string[] {
+  const listed = service.list?.()
+  if (listed !== undefined) return listed
+  const observed = registry.names()
+  if (observed.length > 0) return observed
+  return ['spawn', 'fork'].filter((name) => service.getProvider(name) !== undefined)
+}
+
 /** Re-read optional public registries on each guarded request. ctx.get does not
  * require the optional service to activate the host or expose private fields. */
-export function inspectBackendRegistrations(ctx: Context): ConsoleCapabilities['backendRegistrations'] {
+export function inspectBackendRegistrations(
+  ctx: Context,
+  subagentProviders: SubagentProviderRegistry,
+): ConsoleCapabilities['backendRegistrations'] {
   return {
     scope: 'effective-http-context',
     terminal: inspectService(() => ctx.get('terminals'), (service) => service.listBackends()),
     // WebRuntime exposes search/fetch execution, not public provider enumeration.
     // Calling execution/available() or reading provider/config maps is not inspection.
     web: inspectService(() => ctx.get('web')),
-    internalAgent: inspectService(() => ctx.get('subagents'), (service) => service.list()),
+    internalAgent: inspectService(() => ctx.get('subagents'), (service) => inspectSubagentProviders(service, subagentProviders)),
   }
 }

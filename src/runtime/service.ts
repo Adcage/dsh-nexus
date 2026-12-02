@@ -224,6 +224,22 @@ export interface NexusRuntime {
 }
 
 /**
+ * The application root context on either host line.
+ *
+ * cordis ~4.0/~4.1 (DSH 0.2.1/0.2.2) exposes the root as the `root` instance
+ * property; cordis ~4.2 (DSH 0.2.3) moved it behind the `Context.root` symbol,
+ * which is `Symbol.for('cordis.root')`. The root is only a cache key here, so
+ * both spellings name the same context.
+ * @param ctx - any context of the deployment.
+ * @returns the shared root context.
+ */
+function rootOf(ctx: Context): Context {
+  const direct = (ctx as unknown as { root?: Context }).root
+  if (direct !== undefined) return direct
+  return (ctx as unknown as Record<symbol, Context | undefined>)[Symbol.for('cordis.root')] ?? ctx
+}
+
+/**
  * Open (or join) the one Nexus runtime of this deployment.
  *
  * Must be called from an active plugin context (a Loader row whose `inject`
@@ -245,7 +261,7 @@ export async function openNexusRuntime(ctx: Context, config: Config): Promise<Ne
       'the Nexus runtime needs the native storageDomain service; it never keeps Nexus state in a private fallback',
     )
   }
-  const root = ctx.root
+  const root = rootOf(ctx)
   const pending = runtimeOpens.get(root)
   if (pending !== undefined) return pending
   const opening = createRuntime(ctx, config, () => {

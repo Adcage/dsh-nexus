@@ -18,6 +18,7 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import LocalJobRegistry from '@deepseek-ai/dsh-jobs-local'
 import { ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
+import type { SubagentActivation } from '@deepseek-ai/dsh-subagent'
 import { setSandboxMode } from '@deepseek-ai/dsh-sandbox-policy'
 import type { SandboxMode } from '@deepseek-ai/dsh-sandbox'
 import type { NexusStore } from '../../src/storage/store.ts'
@@ -39,6 +40,8 @@ import {
   mountSubprocessDouble,
   type NexusStoreFixture,
 } from '../support/fixtures.ts'
+import { executeOnce } from '../support/execute.ts'
+import { startNativeChild } from '../support/native.ts'
 import { mountSubagentHarness, waitFor, type SubagentHarness } from '../support/agent-harness.ts'
 
 /** Bash pairing over the running Node executable; no shell is actually spawned. */
@@ -107,6 +110,7 @@ interface StartedChild {
   readonly childId: SessionId
   readonly child: Agent
   readonly cwd: string
+  readonly activation: SubagentActivation
 }
 
 /**
@@ -139,14 +143,16 @@ async function startChild(
       accessCeiling: testCase.settings().agents.childAccess,
     },
   )
+  let activation: SubagentActivation
   try {
-    await harness.ctx.subagents.startActivation({
+    activation = await startNativeChild(harness.ctx.subagents, {
       provider: 'spawn',
       label: childId,
       childId: SessionId(childId),
-      request: { prompt: [{ type: 'text', text: `task for ${childId}` }], parent, cwd: admission.policy.cwd },
+      prompt: [{ type: 'text', text: `task for ${childId}` }],
+      parent,
+      cwd: admission.policy.cwd,
       signal: new AbortController().signal,
-      delivery: 'parent',
     })
   } catch (error) {
     await admission.releaseUnstarted()
@@ -154,7 +160,7 @@ async function startChild(
   }
   const child = harness.ctx.agents.get(SessionId(childId))
   if (child === undefined) throw new Error(`child ${childId} was not published`)
-  return { childId: SessionId(childId), child, cwd: admission.policy.cwd }
+  return { childId: SessionId(childId), child, cwd: admission.policy.cwd, activation }
 }
 
 /** Effective mode the enforcing families resolve for one live child. */
@@ -229,7 +235,7 @@ describe('child policy admission', () => {
     const started = await startChild(testCase, 'read-child', 'read', harness.workspace)
     await waitFor(() => harness.requestsOf('read-child').length === 1, 'the child model request')
 
-    const read = await harness.ctx.tools.execute({
+    const read = await executeOnce(harness.ctx, {
       callId: ToolCallId('child-read'),
       name: 'read',
       arguments: { path: target },
@@ -237,7 +243,7 @@ describe('child policy admission', () => {
       signal: new AbortController().signal,
     })
     expect(read.isError).toBe(false)
-    const denied = await harness.ctx.tools.execute({
+    const denied = await executeOnce(harness.ctx, {
       callId: ToolCallId('child-edit'),
       name: 'edit',
       arguments: { path: target, edits: [{ oldText: 'before', newText: 'after' }] },
@@ -515,7 +521,7 @@ describe('policy revalidation beyond creation', () => {
     await waitFor(() => harness.requestsOf('read-child').length === 1, 'the child request')
     harness.releaseFor('read-child')
     await started.child.whenIdle()
-    await harness.ctx.subagents.drainChildren(testCase.parent, [started.childId])
+    await started.activation.dispose()
     expect(harness.ctx.agents.get(started.childId)).toBeUndefined()
 
     // The native settlement notice wakes the parent in its own turn. With
@@ -548,7 +554,7 @@ describe('policy revalidation beyond creation', () => {
     await waitFor(() => harness.requestsOf('write-child').length === 1, 'the child request')
     harness.releaseFor('write-child')
     await started.child.whenIdle()
-    await harness.ctx.subagents.drainChildren(testCase.parent, [started.childId])
+    await started.activation.dispose()
 
     // The retired writer gave its scope back only after the confirmed release.
     const during = await testCase.coordinator.acquire(testCase.parent, SessionId('other-writer'), scope)
@@ -586,7 +592,7 @@ describe('policy revalidation beyond creation', () => {
     coordinator.pin(started.childId)
     harness.releaseFor('pinned-writer')
     await started.child.whenIdle()
-    await harness.ctx.subagents.drainChildren(testCase.parent, [started.childId])
+    await started.activation.dispose()
     expect(harness.ctx.agents.get(started.childId)).toBeUndefined()
     // Retiring that residency is negative evidence only: the scope stays reserved.
     expect(coordinator.scopeOf(started.childId)).toEqual({ root, state: 'unconfirmed' })
@@ -694,7 +700,7 @@ describe('the leased scope is the workspace a writer can actually write', () => 
 
     const started = await startChild(testCase, 'read-child', 'read', harness.workspace)
     await waitFor(() => harness.requestsOf('read-child').length === 1, 'the child request')
-    const run = await harness.ctx.tools.execute({
+    const run = await executeOnce(harness.ctx, {
       callId: ToolCallId('child-shell'),
       name: 'shell',
       arguments: { mode: 'run', command: 'echo confined', cwd: harness.workspace },

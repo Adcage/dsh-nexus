@@ -52,6 +52,7 @@ import type { Config as SystemPromptConfig } from '@deepseek-ai/dsh-system-promp
 import { defineTool, type ToolExecutionResult } from '@deepseek-ai/dsh-tools'
 import SandboxPolicyService from '@deepseek-ai/dsh-sandbox-policy'
 import { apply as applyShellEnv } from '@deepseek-ai/dsh-shell-env'
+import { executeOnce } from './execute.ts'
 import LocalJobRegistry from '@deepseek-ai/dsh-jobs-local'
 import TerminalService, { type TerminalSessionService } from '@deepseek-ai/dsh-terminal'
 import SkillRegistry from '@deepseek-ai/dsh-skill'
@@ -609,7 +610,7 @@ export async function mountPresetHarness(options: PresetHarnessOptions = {}): Pr
       },
       call(name, args, agent) {
         callCount += 1
-        return ctx.tools.execute({
+        return executeOnce(ctx, {
           callId: ToolCallId(`preset-call-${callCount}`),
           name,
           arguments: args,

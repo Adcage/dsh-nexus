@@ -35,6 +35,7 @@ import { JsonStorageBackend } from '@deepseek-ai/dsh-storage-json'
 import * as StorageDomain from '@deepseek-ai/dsh-storage-domain'
 import { NEXUS_DOMAIN_NAME } from '../../src/storage/domain.ts'
 import { openNexusStore, type NexusStore } from '../../src/storage/store.ts'
+import { withBatchDelete, type PartialKvUnit } from './kv.ts'
 import {
   AttachmentError,
   AttachmentId,
@@ -51,9 +52,11 @@ import {
   FsTargetKey,
   FsVersion,
   type FsDirEntry,
+  type FsDeleteOutcome,
   type FsEditOutcome,
   type FsEditRequest,
   type FsInfo,
+  type FsMoveOutcome,
   type FsPathInfo,
   type FsTarget,
   type FsWriteIntent,
@@ -68,6 +71,7 @@ import {
   type SandboxPolicy,
 } from '@deepseek-ai/dsh-sandbox'
 import LocalFileSystem from '@deepseek-ai/dsh-fs-local'
+import { applyHunks } from '@deepseek-ai/dsh-fs-patch'
 import SandboxedFileSystem from '@deepseek-ai/dsh-fs-sandbox'
 import {
   LlmAdapter,
@@ -390,6 +394,113 @@ export class FsDouble extends FileSystem {
     this.texts.set(key, after)
     this.versions.set(key, this.nextVersion())
     return { version: this.versionOf(key), before, after }
+  }
+
+  /**
+   * Apply parsed hunks with the host's own pure text matcher.
+   * @param target - resolved file target.
+   * @param hunks - ordered hunks, the shape the host patch seam takes.
+   * @param expected - version guard; omitted patches without a freshness precondition.
+   * @param signal - cancellation before publication.
+   * @returns the patch outcome, including the produced version.
+   */
+  async patchText(
+    target: FsTarget,
+    hunks: Parameters<FileSystem['patchText']>[1],
+    expected?: { version: FsVersion },
+    signal?: AbortSignal,
+  ): Promise<FsEditOutcome> {
+    this.throwIfAborted(signal)
+    const key = target.targetKey
+    const before = this.textAt(target)
+    if (expected !== undefined && this.versionOf(key) !== expected.version) {
+      throw new FsError(`file changed since it was observed: ${target.displayPath}`, 'FS_STALE_VERSION')
+    }
+    const applied = applyHunks(before, hunks)
+    if (!applied.ok) {
+      throw new FsError(
+        `hunk at line ${applied.failure.hunkLineNumber} does not match ${target.displayPath}`,
+        'FS_PATCH_MISMATCH',
+      )
+    }
+    this.texts.set(key, applied.after)
+    this.versions.set(key, this.nextVersion())
+    return { version: this.versionOf(key), before, after: applied.after }
+  }
+
+  /**
+   * Remove a regular file from the in-memory tree.
+   * @param target - resolved file target.
+   * @param expected - version guard; omitted removes unconditionally.
+   * @param signal - cancellation before removal.
+   * @returns the removed text, LF-normalized the way a backend reports it.
+   */
+  async deleteFile(
+    target: FsTarget,
+    expected?: { version: FsVersion },
+    signal?: AbortSignal,
+  ): Promise<FsDeleteOutcome> {
+    this.throwIfAborted(signal)
+    const before = this.textAt(target)
+    if (expected !== undefined && this.versionOf(target.targetKey) !== expected.version) {
+      throw new FsError(`file changed since it was observed: ${target.displayPath}`, 'FS_STALE_VERSION')
+    }
+    this.texts.delete(target.targetKey)
+    this.versions.delete(target.targetKey)
+    return { before: before.replace(/\r\n/g, '\n') }
+  }
+
+  /**
+   * Publish the source text (optionally patched) at the destination, then remove the source.
+   * @param source - the resolved source target.
+   * @param destination - the resolved destination target.
+   * @param options - optional hunks and the two guards.
+   * @param signal - cancellation before the destination is published.
+   * @returns the destination outcome and the source-removal status.
+   */
+  async moveFile(
+    source: FsTarget,
+    destination: FsTarget,
+    options: Parameters<FileSystem['moveFile']>[2],
+    signal?: AbortSignal,
+  ): Promise<FsMoveOutcome> {
+    this.throwIfAborted(signal)
+    if (source.targetKey === destination.targetKey) {
+      throw new FsError(`cannot move a target onto itself: ${source.displayPath}`, 'FS_SAME_TARGET')
+    }
+    const sourceText = this.textAt(source)
+    if (options.expectedSource !== undefined && this.versionOf(source.targetKey) !== options.expectedSource.version) {
+      throw new FsError(`file changed since it was observed: ${source.displayPath}`, 'FS_STALE_VERSION')
+    }
+    const hunks = options.hunks
+    let published = sourceText
+    if (hunks !== undefined && hunks.length > 0) {
+      const applied = applyHunks(sourceText, hunks)
+      if (!applied.ok) {
+        throw new FsError(
+          `hunk at line ${applied.failure.hunkLineNumber} does not match ${source.displayPath}`,
+          'FS_PATCH_MISMATCH',
+        )
+      }
+      published = applied.after
+    }
+    const written = await this.writeText(destination, published, options.expectedDestination, signal)
+    const sourceBefore = sourceText.replace(/\r\n/g, '\n')
+    try {
+      this.texts.delete(source.targetKey)
+      this.versions.delete(source.targetKey)
+      return { sourceBefore, destination: written, sourceDeleted: true }
+    } catch (error) {
+      return {
+        sourceBefore,
+        destination: written,
+        sourceDeleted: false,
+        sourceFailure: {
+          code: 'FS_IO_ERROR',
+          message: `could not remove ${source.displayPath}: ${error instanceof Error ? error.message : String(error)}`,
+        },
+      }
+    }
   }
 
   private textAt(target: FsTarget): string {
@@ -1650,7 +1761,7 @@ export async function mountNexusStoreFixture(options: NexusStoreFixtureOptions =
   const kv: KvFacet = {
     async open(descriptor: KvUnitDescriptor): Promise<KvUnit> {
       const unit = await innerKv.open(descriptor)
-      return {
+      const fake: PartialKvUnit = {
         loadAll: () => unit.loadAll(),
         putRecord(table, key, value) {
           return serialized(async () => {
@@ -1675,6 +1786,16 @@ export async function mountNexusStoreFixture(options: NexusStoreFixtureOptions =
         setGlobal: (value) => unit.setGlobal(value),
         close: () => unit.close(),
       }
+      return withBatchDelete(fake, {
+        batch: (table, keys) =>
+          serialized(async () => {
+            if (failingDelete === table) {
+              failingDelete = undefined
+              throw new Error(`the medium refused the delete of '${table}/${keys.join(',')}'`)
+            }
+            for (const key of keys) await unit.deleteRecord(table, key)
+          }),
+      })
     },
   }
   const backend: StorageBackend = { kv, close: () => inner.close() }
