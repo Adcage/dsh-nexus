@@ -710,7 +710,7 @@ function parseControl(action: ControlAction, args: Readonly<Record<string, unkno
 function renderAgentValue(value: AgentValue): string {
   switch (value.action) {
     case 'start':
-      return `started ${value.context ?? 'spawn'} child ${value.childId} (${value.access ?? 'read'}, ${value.cwd ?? ''}) labeled "${value.label ?? ''}"; the runtime notifies this session when it finishes`
+      return `started ${value.context ?? 'spawn'} child ${value.childId} (${value.access ?? 'read'}, ${value.cwd ?? ''}) labeled "${value.label ?? ''}"\n子 Agent 正在后台运行，完成后会携带结果自动唤醒本会话。你可以继续独立工作；如果只剩等待，说明一下即可，无需使用 sleep 或轮询。`
     case 'list': {
       const children = value.children ?? []
       if (children.length === 0) return 'this session has no child agents'

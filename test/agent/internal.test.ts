@@ -133,9 +133,12 @@ describe('start and inspect children', () => {
     const scope = join(harness.workspace, 'child-scope')
     await mkdir(scope, { recursive: true })
 
-    const started = valueOf(
-      await testCase.call({ action: 'start', task: 'Review the diff.', context: 'spawn', cwd: scope, role: 'reviewer' }),
-    )
+    const result = await testCase.call({ action: 'start', task: 'Review the diff.', context: 'spawn', cwd: scope, role: 'reviewer' })
+    const started = valueOf(result)
+    expect(result.content).toContainEqual({
+      type: 'text',
+      text: expect.stringContaining('子 Agent 正在后台运行，完成后会携带结果自动唤醒本会话。你可以继续独立工作；如果只剩等待，说明一下即可，无需使用 sleep 或轮询。'),
+    })
 
     expect(started).toMatchObject({ action: 'start', context: 'spawn', access: 'read' })
     const childId = started.childId as string
