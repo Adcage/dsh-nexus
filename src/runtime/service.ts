@@ -228,15 +228,25 @@ export interface NexusRuntime {
  *
  * cordis ~4.0/~4.1 (DSH 0.2.1/0.2.2) exposes the root as the `root` instance
  * property; cordis ~4.2 (DSH 0.2.3) moved it behind the `Context.root` symbol,
- * which is `Symbol.for('cordis.root')`. The root is only a cache key here, so
- * both spellings name the same context.
+ * which is `Symbol.for('cordis.root')`, and made the property accessor throw
+ * (`cannot get property "root" without inject`) for a context that did not
+ * declare it in `inject`. The root is only a cache key here, so both spellings
+ * name the same context and neither spelling is worth a service dependency.
  * @param ctx - any context of the deployment.
  * @returns the shared root context.
  */
 function rootOf(ctx: Context): Context {
-  const direct = (ctx as unknown as { root?: Context }).root
-  if (direct !== undefined) return direct
-  return (ctx as unknown as Record<symbol, Context | undefined>)[Symbol.for('cordis.root')] ?? ctx
+  // The symbol is read first: on ~4.2 the property accessor throws, and on
+  // ~4.0/~4.1 the symbol is simply absent.
+  const symbolic = (ctx as unknown as Record<symbol, Context | undefined>)[Symbol.for('cordis.root')]
+  if (symbolic !== undefined) return symbolic
+  try {
+    const direct = (ctx as unknown as { root?: Context }).root
+    if (direct !== undefined) return direct
+  } catch {
+    // A context that refuses the accessor is its own root as far as this cache key goes.
+  }
+  return ctx
 }
 
 /**

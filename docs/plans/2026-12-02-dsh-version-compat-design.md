@@ -19,7 +19,7 @@
 | --- | --- | --- |
 | `0.2.2-rc.5` | **主基线**：`devDependencies` 锁定、`pnpm check` 默认跑 | typecheck + build + 674 用例全绿 |
 | `0.2.1-rc.2` | 兼容窗口内：现有用户环境 | `src/` typecheck + build（运行期不做承诺） |
-| `0.2.3-alpha.x` | 预览线：只做静态验证，等 `rc`/正式版 | `src/` + 测试源码 typecheck + build + 能力探测 11/11 |
+| `0.2.3-alpha.x` | 预览线：静态验证 + 运行期套件（未全绿），等 `rc`/正式版 | `src/` + 测试源码 typecheck + build + 离线套件 613/674 |
 
 退场条件：`0.2.3` 转正式版（`latest` 指向 `0.2.3`）后删除 `0.2.1` 分支，`engines.dsh` 最低线提到 `0.2.2`，同时把兼容窗口改成 `0.2.2`/`0.2.3`。
 
@@ -115,6 +115,10 @@ return output as ToolExecutionResult
 
 矩阵不进默认门禁（每线约 20–40s 且需要联网安装），发版前跑。
 
+加 `--run`（`node scripts/typecheck-matrix.mjs --run`）会在 build 之后跑默认离线套件，这是三条线唯一的运行期证据来源。测试侧因此有两个约定：版本相关的断言读环境变量 `NEXUS_MATRIX_HOST`（矩阵按线注入），`0.2.1` 线借用 `0.2.2-rc.5` 的 `@deepseek-ai/dsh-fs-patch`（`applyHunks` 是纯函数）。
+
+副本放在仓库**同卷**的兄弟目录（`../.nexus-matrix/`），不放 `%TEMP%`：Windows 沙箱后端用 ACL 施加工作区围栏，而 `%TEMP%` 继承的权限会让两条 filesystem 策略用例假绿——实测放在 `%TEMP%` 时 `test/fs/policy.test.ts` 与 `test/agent/policy.test.ts` 各挂 1 条「工作区外写入被拒」，同卷则全绿。
+
 ## 9. 验证证据
 
 | 层 | 结果 |
@@ -122,13 +126,16 @@ return output as ToolExecutionResult
 | `pnpm typecheck`（host + client） | 0 错误 |
 | `pnpm build` | 成功 |
 | `pnpm test` | 46 文件 / 674 用例全通过 |
-| `pnpm check:matrix` | 三条线全绿（21.5s / 25.4s / 25.0s） |
-| 0.2.3 能力探测 | 11/11：插件挂载、`toolSchemas` 读 5 个工具、`executeOnce` 解包、`releaseChild` 安静返回、`provider-added` 事件被追踪 |
+| `pnpm check:matrix` | 三条线全绿（只 typecheck + build） |
+| `check:matrix --run` · `0.2.2-rc.5` | 46 文件 / 674 用例全通过 |
+| `check:matrix --run` · `0.2.1-rc.2` | 46 文件 / 674 用例全通过 |
+| `check:matrix --run` · `0.2.3-alpha.3` | 613 / 674（61 失败，见 §10） |
 
-未验证：真实 DSH 会话、GUI 渲染、`0.2.1` 运行期行为。
+未验证：真实 DSH 会话（`agentPreset: nexus` 的会话日志）、GUI 渲染。
 
 ## 10. 已知限制
 
-1. `0.2.1` 只保证能装能跑起静态检查，运行期没有回归用例——该线的 `countLiveChildren` 依赖 `isOwnedBy`，语义与 `0.2.2` 的 `parentSession` 不完全等价。
+1. `0.2.1` 的运行期回归靠 `check:matrix --run`（当前 674/674），但该线依赖 `isOwnedBy` 判所有权，与 `0.2.2` 的 `parentSession` 语义不完全等价，所以两条线各跑各的用例集，不做交叉断言。
 2. 没有子代理句柄的 `0.2.2` 路径无法定向释放（宿主已删除 `drainChildren`），此时 `releaseChild` 不发原生调用，由 `stop` 按 scope 如实报告。
 3. `0.2.3` 的客户端槽位新增 `useTheme`/`useMediaQuery`/`useMobile` 等必填 hook；本插件通过 `ctx.slots.register` 的 `inject` 工厂拿宿主 props，`0.2.3` 的 client typecheck 已通过，但 GUI 渲染未实测。
+4. `0.2.3-alpha.3` 的运行期套件是 **613/674**，未全绿：61 条失败集中在 4 类，均属预览线 API 仍在移动的部分——① `test/client/*` 29 条：0.2.3 把 `dsh-client-ui-slots/client` 变成浏览器 bundle（`window.__ModuleLoader__.load(...)`），Node 里 require 拿不到 `SlotCore`，测试替身需要先造 `window` 再调 factory；② `test/http/*` 20 条：`/capabilities` 返回 503，说明 `assertAvailable()` 认为 runtime 未开放，需按 0.2.3 的 root 上下文语义复核单例判定；③ `test/shell/{jobs,tool}` 5 条：job 完成通知在 5s 内没有出现；④ `test/agent/policy` 5 条：工作区根路径大小写归一化不同（`E:\...` vs `e:\...`）与写租约冲突。两条真 bug 已修（`rootOf` 在 cordis ~4.2 的 `inject` 门禁、`releaseChild` 优先用句柄 `dispose()`），其余留待 0.2.3 转 `rc` 时再收敛。

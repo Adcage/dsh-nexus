@@ -211,12 +211,18 @@ export async function releaseChild(
   childId: SessionId,
   activation: SubagentActivation | undefined,
 ): Promise<void> {
+  // A handle releases exactly this child on both lines: 0.2.1 documents
+  // `dispose()` as "stop and release this activation and its owned
+  // descendants", 0.2.2 narrows it to "only this activation". The batch drain
+  // is only a fallback for a child started before we kept handles.
+  if (activation !== undefined) {
+    await activation.dispose()
+    return
+  }
   if (!usesTreeOwnership(subagents)) {
     const legacy = subagents as unknown as ScopedActivations
     await legacy.drainChildren(owner.agent, [childId])
-    return
   }
-  if (activation !== undefined) await activation.dispose()
 }
 
 /** Normalize one catalog row, refusing to widen an unknown native mode. */

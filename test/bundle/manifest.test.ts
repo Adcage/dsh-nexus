@@ -66,7 +66,10 @@ describe('dsh-nexus package identity', () => {
   })
 
   it('pins the runtime the package was built for', () => {
-    expect(manifest.engines.dsh).toBe('0.2.2-rc.5')
+    // The version matrix rewrites the pin per host line and passes the line's
+    // own version, so this case checks the pin follows the build rather than
+    // asserting one constant.
+    expect(manifest.engines.dsh).toBe(process.env.NEXUS_MATRIX_HOST ?? '0.2.2-rc.5')
     expect(manifest.engines.node).toBe('>=22.17.0')
   })
 

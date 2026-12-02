@@ -12,19 +12,19 @@
  * versions and the lockfile are rewritten per line, so the repository's own
  * install is never touched.
  *
- * The 0.2.1 line checks `src/` only. Its `FileSystem` has no patch/delete/move
- * members and `@deepseek-ai/dsh-fs-patch` does not exist yet, so the test
- * doubles cannot typecheck there; the shim still has to compile, and `lib/` is
- * what the host loads.
+ * The 0.2.1 line type-checks `src/` only. Its `FileSystem` has no
+ * patch/delete/move members, so the test doubles cannot typecheck there; the
+ * shim still has to compile, and `lib/` is what the host loads. With `--run`
+ * that line still executes the offline suite (vitest strips types), which is
+ * how its runtime behaviour is checked at all.
  *
- * Usage: node scripts/typecheck-matrix.mjs [--keep]
+ * Usage: node scripts/typecheck-matrix.mjs [--keep] [--run] [--line=0.2.2-rc.5]
  * @module dsh-nexus/scripts/typecheck-matrix
  */
 
 import { execFileSync } from 'node:child_process'
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { join, dirname, resolve } from 'node:path'
 
 /** The package root. */
 const ROOT = resolve(import.meta.dirname, '..')
@@ -40,7 +40,11 @@ const LINES = [
     schemastery: '3.18.5',
     zod: '4.4.3',
     testSources: false,
-    drop: ['@deepseek-ai/dsh-fs-patch'],
+    // The patching helper only exists from 0.2.2 on; the 0.2.1 line borrows a
+    // later build of it, because `applyHunks` is a pure function with no host
+    // coupling.
+    fsPatch: '0.2.2-rc.5',
+    drop: [],
   },
   {
     name: '0.2.2-rc.5',
@@ -67,14 +71,24 @@ const LINES = [
 ]
 
 /** Directories that belong to one install, not to the sources under test. */
-const SKIP = new Set(['node_modules', '.git', 'lib', 'dist', '.dev-home', '.superpowers', 'docs', 'tmp', 'debug', '.pi'])
+const SKIP = new Set([
+  'node_modules', '.git', 'lib', 'dist', '.dev-home', '.superpowers', 'docs', 'tmp', 'debug', '.pi', '.matrix',
+])
 
 /**
- * Copy the working tree into a fresh directory.
+ * Copy the working tree into a fresh directory beside the repository.
+ *
+ * The copy stays on the repository's own volume on purpose: the Windows sandbox
+ * backend enforces the workspace fence with ACLs, and a copy under `%TEMP%`
+ * inherits permissions that make two filesystem-policy cases pass where the real
+ * deps deny the write. Running beside the sources keeps the run comparable.
  * @returns the copy's path.
  */
 function copyTree() {
-  const target = mkdtempSync(join(tmpdir(), 'nexus-matrix-'))
+  // Sibling of the repository, never inside it: a copy cannot be made into itself.
+  const scratch = join(dirname(ROOT), '.nexus-matrix')
+  mkdirSync(scratch, { recursive: true })
+  const target = mkdtempSync(join(scratch, 'run-'))
   cpSync(ROOT, target, {
     recursive: true,
     filter: (source) => !SKIP.has(source.slice(ROOT.length + 1).split(/[\\/]/)[0]),
@@ -105,7 +119,7 @@ function pin(dir, line) {
       delete pkg.devDependencies[name]
       continue
     }
-    pkg.devDependencies[name] = named[name] ?? line.host
+    pkg.devDependencies[name] = named[name] ?? (name === '@deepseek-ai/dsh-fs-patch' ? line.fsPatch : undefined) ?? line.host
   }
   writeFileSync(path, `${JSON.stringify(pkg, null, 2)}\n`)
   // A lock from one line silently reinstalls that line's packages.
@@ -129,19 +143,19 @@ const SHELL = process.platform === 'win32'
  * @param command - executable.
  * @param args - arguments.
  */
-function run(dir, command, args) {
+function run(dir, command, args, extraEnv = {}) {
   const result = execFileSync(command, args, {
     cwd: dir,
     encoding: 'utf8',
     shell: SHELL,
     stdio: ['ignore', 'pipe', 'pipe'],
-    env: { ...process.env, CI: '1' },
+    env: { ...process.env, CI: '1', ...extraEnv },
   })
   return result ?? ''
 }
 
 /** Check one host line. */
-function check(line, keep) {
+function check(line, keep, runSuite) {
   const dir = copyTree()
   const started = Date.now()
   try {
@@ -152,8 +166,11 @@ function check(line, keep) {
       : [['typecheck (src)', 'exec', ['tsc', '-p', 'tsconfig.matrix.json']]]
     steps.push(['typecheck (client)', 'exec', ['tsc', '-p', 'tsconfig.client.json']])
     steps.push(['build', 'run', ['build']])
+    if (runSuite) steps.push(['offline suite', 'exec', ['vitest', 'run']])
     for (const [label, mode, args] of steps) {
-      run(dir, 'pnpm', mode === 'exec' ? ['exec', ...args] : args)
+      // The suite reads the host line it runs against, so version-pinned cases
+      // compare against the line instead of the repository's own pin.
+      run(dir, 'pnpm', mode === 'exec' ? ['exec', ...args] : args, { NEXUS_MATRIX_HOST: line.host })
       process.stdout.write(`  ✓ ${line.name} ${label}\n`)
     }
     return { line, ok: true, seconds: (Date.now() - started) / 1000 }
@@ -169,8 +186,12 @@ function check(line, keep) {
 }
 
 const keep = process.argv.includes('--keep')
+const runSuite = process.argv.includes('--run')
+const only = process.argv.find((arg) => arg.startsWith('--line='))?.slice('--line='.length)
+const selected = only === undefined ? LINES : LINES.filter((line) => line.name === only)
+if (selected.length === 0) throw new Error(`no host line named ${only}`)
 process.stdout.write(`Host-line matrix in the working tree copy:\n`)
-const results = LINES.map((line) => check(line, keep))
+const results = selected.map((line) => check(line, keep, runSuite))
 process.stdout.write('\n')
 for (const { line, ok, seconds } of results) {
   process.stdout.write(`${ok ? 'ok  ' : 'FAIL'} ${line.name.padEnd(14)} ${seconds.toFixed(1)}s\n`)

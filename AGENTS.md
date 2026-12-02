@@ -48,6 +48,7 @@ pnpm test:integration   # 真实 DSH 服务 + 受控模型提供方
 pnpm verify:runtime     # 包身份与接线静态检查
 pnpm check              # typecheck + build + test（提交前的完整门）
 pnpm check:matrix       # 三条宿主版本线各跑 typecheck + build（临时副本，发版前跑）
+node scripts/typecheck-matrix.mjs --run   # 同上，外加每线跑一遍默认离线套件（运行期证据）
 pnpm pack:plugin        # 先 check，再打 dist/dsh-nexus-<version>.tgz
 pnpm dev:profile        # 在项目内 .dev-home 里起一个隔离 profile（不碰日常 profile）
 ```
