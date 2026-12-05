@@ -23,6 +23,14 @@
 
 验证边界：真实 GUI 会话是在隔离 profile 中、用已打包的 tarball 安装后跑的，模型为 `deepseek-official/deepseek-flash`；0.2.3 那轮使用 Node 24.22.3。日常 profile（装的是 0.1.19）和经 Cloudflare Access 的外网入口未重测。
 
+### 反向代理、隧道与非 loopback 访问
+
+控制台 API 的浏览器信任由部署自己的 Connection 服务判定，和其余 `/api` 一致：
+
+1. 在 `dsh web` 启动参数里声明域名，例如 `--trusted-host app.example`（`--public-url` **不**授予信任）。
+2. 反向代理可以剥前缀（如 `/ui/`），页面与 `/api/...` 仍按同源到达。
+3. 未声明的域名会被拒绝（403），携带跨站 Origin 的请求同样被拒。
+
 ## 安装
 
 ### 直接用 Git 仓库地址安装

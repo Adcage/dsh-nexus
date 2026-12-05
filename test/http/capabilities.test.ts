@@ -14,6 +14,7 @@ import { openNexusRuntime, type NexusRuntime } from '../../src/runtime/service.t
 import { registerTerminalBackends } from '../../src/shell/terminals.ts'
 import { mountNexusStoreFixture, mountSubprocessDouble } from '../support/fixtures.ts'
 import { consoleRequest } from './transport.ts'
+import { mountTrustStub } from '../support/trust.ts'
 
 it('distinguishes absent services, empty public registries and unknown web backends, reflecting live registrations', async () => {
   const ctx = new Context()
@@ -27,6 +28,7 @@ it('distinguishes absent services, empty public registries and unknown web backe
     await mountAgentLoopTestDependencies(ctx, { workingDirectory: true })
     fixture = await mountNexusStoreFixture({ ctx })
     await ctx.plugin(WebServer, { host: '127.0.0.1', port: 0 })
+    mountTrustStub(ctx)
     await ctx.plugin({
       name: 'capabilities-source-row', inject: ['storageDomain', 'webServer', 'agents'],
       async apply(scope: Context) {

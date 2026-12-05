@@ -1,6 +1,6 @@
 {
   "name": "dsh-nexus",
-  "version": "0.1.22",
+  "version": "0.1.24",
   "description": "Nexus preset, core tools, system-prompt modules and console for the DeepSeek Harness",
   "keywords": [
     "deepseek-harness",
@@ -90,7 +90,8 @@
     "@deepseek-ai/dsh-terminal": ">=0.2.1-rc.2 <0.2.2 || >=0.2.2-rc.1 <0.2.3 || >=0.2.3-alpha.1 <0.3.0",
     "@deepseek-ai/dsh-terminal-bash": ">=0.2.1-rc.2 <0.2.2 || >=0.2.2-rc.1 <0.2.3 || >=0.2.3-alpha.1 <0.3.0",
     "@deepseek-ai/dsh-tools": ">=0.2.1-rc.2 <0.2.2 || >=0.2.2-rc.1 <0.2.3 || >=0.2.3-alpha.1 <0.3.0",
-    "@deepseek-ai/schemastery": "~3.18.5 || ~3.19.0"
+    "@deepseek-ai/schemastery": "~3.18.5 || ~3.19.0",
+    "@deepseek-ai/dsh-client-connection": ">=0.2.1-rc.2 <0.2.2 || >=0.2.2-rc.1 <0.2.3 || >=0.2.3-alpha.1 <0.3.0"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "~4.1.0",
@@ -163,6 +164,7 @@
     "react-dom": "18.3.1",
     "tsdown": "^0.22.2",
     "typescript": "^5.7.2",
-    "vitest": "^3.0.0"
+    "vitest": "^3.0.0",
+    "@deepseek-ai/dsh-client-connection": "0.2.2-rc.5"
   }
 }

@@ -1,7 +1,22 @@
-/** HTTP-only trust boundary. Forwarded headers are never transport evidence. */
+/**
+ * HTTP-only request helpers for the Nexus console API.
+ *
+ * Browser trust — is this Host ours, is the Origin same-origin, is the caller an
+ * authenticated peer — is NOT decided here. The deployment's Connection service
+ * owns that fence (`requestRejection`) and the current hosts apply it to their
+ * own `/api` traffic, so a tunnel or reverse proxy admitted by
+ * `--trusted-host` reaches this route exactly as it reaches the rest of the
+ * harness. Re-deciding it locally is what made the console unreachable behind a
+ * proxy: a narrower rule refused every Host that was not loopback.
+ *
+ * This module keeps only what is genuinely ours: the JSON body contract, the
+ * per-instance write secret, and sanitized failure shapes.
+ *
+ * @module dsh-nexus/http/guards
+ */
+
 import { timingSafeEqual } from 'node:crypto'
 import type { IncomingMessage } from 'node:http'
-import { isLoopbackHost } from '@deepseek-ai/dsh-host-webserver'
 
 export const HTTP_BODY_MAX_BYTES = 256 * 1024
 const BODY_TIMEOUT_MS = 10_000
@@ -11,37 +26,6 @@ export class HttpError extends Error {
   constructor(readonly status: number, readonly code: string, message: string) { super(message) }
 }
 
-/** Pure transport facts make non-loopback refusal testable without a LAN listener. */
-export interface ConsoleTransport {
-  readonly remoteAddress: string | undefined
-  readonly localPort: number | undefined
-  readonly protocol: 'http:' | 'https:'
-  readonly host: string | undefined
-  readonly origin: string | undefined
-  readonly fetchSite: string | undefined
-}
-
-/** Validate an actual peer plus a local authority and, when present, exact origin. */
-export function guardConsoleTransport(facts: ConsoleTransport): void {
-  const refuse = () => { throw new HttpError(403, 'UNSAFE_CALLER', 'A local same-origin caller is required.') }
-  if (facts.remoteAddress === undefined || !isLoopbackHost(facts.remoteAddress)) refuse()
-  if (facts.host === undefined || !/^(localhost|127(?:\.\d{1,3}){3}|\[[a-fA-F0-9:.]+\])(?::[0-9]+)?$/.test(facts.host!)) refuse()
-  let authority: URL
-  try { authority = new URL(`${facts.protocol}//${facts.host}`) } catch { return refuse() }
-  const hostname = authority.hostname.replace(/^\[|\]$/g, '')
-  if (hostname !== 'localhost' && !isLoopbackHost(hostname)) refuse()
-  const port = Number(authority.port || (facts.protocol === 'https:' ? 443 : 80))
-  if (facts.localPort === undefined || port !== facts.localPort) refuse()
-  if (facts.fetchSite !== undefined && facts.fetchSite !== 'same-origin' && facts.fetchSite !== 'none') refuse()
-  if (facts.origin !== undefined) {
-    let origin: URL
-    try { origin = new URL(facts.origin) } catch { return refuse() }
-    // URL parsing must not turn paths, credentials, lists or opaque/null origins
-    // into an accepted origin. The Origin field is a serialized origin only.
-    if (facts.origin !== origin.origin || origin.origin !== authority.origin) refuse()
-  }
-}
-
 /** Reject duplicate sensitive headers, including Node's normally coalesced ones. */
 export function singleHeader(req: IncomingMessage, name: string): string | undefined {
   let count = 0
@@ -49,11 +33,6 @@ export function singleHeader(req: IncomingMessage, name: string): string | undef
   const value = req.headers[name]
   if (count > 1 || Array.isArray(value)) throw new HttpError(403, 'UNSAFE_CALLER', 'Ambiguous request headers are not allowed.')
   return value
-}
-
-export function guardConsoleRequest(req: IncomingMessage, protocol: 'http:' | 'https:'): void {
-  guardConsoleTransport({ remoteAddress: req.socket.remoteAddress, localPort: req.socket.localPort, protocol,
-    host: singleHeader(req, 'host'), origin: singleHeader(req, 'origin'), fetchSite: singleHeader(req, 'sec-fetch-site') })
 }
 
 /** All writes require both an instance-bound secret and unambiguous JSON. */

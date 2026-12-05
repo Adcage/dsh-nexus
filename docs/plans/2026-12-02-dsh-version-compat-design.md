@@ -125,7 +125,7 @@ return output as ToolExecutionResult
 | --- | --- |
 | `pnpm typecheck`（host + client） | 0 错误 |
 | `pnpm build` | 成功 |
-| `pnpm check`（含默认测试） | 46 文件 / 677 用例通过 |
+| `pnpm check`（含默认测试） | 46 文件 / 656 用例通过 |
 | `pnpm check:matrix` | 三条线全绿（只 typecheck + build） |
 | `node scripts/typecheck-matrix.mjs --run` · `0.2.2-rc.5` | 类型检查、构建、默认离线套件通过 |
 | 同上 · `0.2.1-rc.2` | 类型检查、构建、默认离线套件通过（测试源码不单独 typecheck） |
@@ -156,4 +156,7 @@ return output as ToolExecutionResult
 - 真正的租约 bug：创建钩子按实际写边界替换预留租约时，旧记录绑定的 Agent 实例没有带入新记录。该实例已被标记为 claimed，无法再次绑定；结果既可能忽略真实实例的退出，也可能接受其他同 id 实例的退出。替换记录现在保留原实例身份。新增回归用例先拒绝错误实例的退出，再验证真实实例退出释放租约；已有冷恢复和串行 batch 用例也通过。
 - 提示词测试保留存储正文逐字相等的断言；仅对宿主最终渲染时的章节末尾空白做 `trimEnd()`，内文空白及模板字面量仍检查。
 - 真实 GUI 暴露的插件缺陷（离线套件未覆盖）：GUI 先创建空白 Agent、再由模式选择器绑定 Nexus，这条路径没有 `agent/created`，而 `agent/pre-step` 晚于提示词装配，所以六个 Nexus 工具全部被「不是 Nexus 预设」拒绝、人格也不生效。修法是改用宿主原生的 scoped `system-prompt/assemble` waterfall（在装配时 `await sessions.initialize(agent)` 后替换同名 persona 段）与 scoped `agent/pre-step` 成员登记，并用宿主自己的 `agentCarrier` 过滤 `agent-preset/selected`，不靠猜 preset id。新增两条 GUI 路径回归用例（选择进入、切走清除）。
+- 控制台 API 的**浏览器信任曾经是自研的**：我们只接受 loopback Host、要求 Host 端口等于监听端口、要求 Origin 协议与监听协议一致。这三点恰好各自拒绝了隧道/反代的正常请求（Host 变成公网域、端口变化、TLS 终结在代理），症状是面板报“操作失败或返回数据无效”，而其余界面正常——因为我们的 `/api/dsh-nexus` 比宿主的 `/api` 更具体，抢先匹配，宿主的信任与鉴权全部不经过。现在改为向宿主的 Connection 服务要决定：`ctx.connection.requestRejection({ headers })`（宿主文档：*apply the Host/Origin fence and require an authenticated live Peer*），自研围栏与它的一批用例删除；CSRF 仍保留为写入的第二道。
+- 同一 bug 的部署侧结论：隧道/反代需要用户在 `dsh web` 上显式声明 `--trusted-host <authority>`（`--public-url` 不授予信任）。已用 `harness.localhost:19531` 前缀代理实测：面板加载出真实数据；不带该域名的请求被宿主围栏拒绝（403），证明门是真的，不是被绕过。
+- 注册顺序也是坑：Connection 由另一行挂载，与本行无先后保证。只读一次 `ctx.get('connection')` 会让连接晚到时**静默不注册路由**（实测首轮就 404）；改为 `ctx.inject(['connection'], …)` 等它出现再注册，路由随 scope 自动回收。
 - 安装兼容同样是真实安装才暴露的：“engines.dsh” 曾钉死 `0.2.2-rc.5`，0.2.1/0.2.3 的 `dsh plugin add` 直接拒绝安装，而矩阵把该字段改成本线版本，看不见这个问题。现在包内保留 peer 范围，矩阵不再改写它，新增断言盯住范围。

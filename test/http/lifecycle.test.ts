@@ -12,6 +12,7 @@ import { LIBRARY_TABLE } from '../../src/storage/domain.ts'
 import { mountNexusStoreFixture } from '../support/fixtures.ts'
 import { mountSubagentHarness, waitFor } from '../support/agent-harness.ts'
 import { consoleRequest } from './transport.ts'
+import { mountTrustStub } from '../support/trust.ts'
 
 const cleanups: (() => Promise<void>)[] = []
 afterEach(async () => { for (const cleanup of cleanups.splice(0).reverse()) await cleanup() })
@@ -22,6 +23,7 @@ async function open() {
   const fixture = await mountNexusStoreFixture({ ctx: h.ctx })
   cleanups.push(() => fixture.dispose())
   await h.ctx.plugin(WebServer, { host: '127.0.0.1', port: 0 })
+  mountTrustStub(h.ctx)
   let runtime!: NexusRuntime
   let remove!: () => void
   await h.ctx.plugin({

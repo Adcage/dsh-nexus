@@ -58,7 +58,9 @@ export async function apply(ctx: Context, config: NexusConfig): Promise<void> {
   const runtime = await openNexusRuntime(ctx, config)
 
   // Optional transport: a headless/CLI host still owns the same runtime/preset.
-  // This narrower gate also declares the native registry needed on HTTP cold paths.
+  // The route itself asks the deployment's Connection service who may call, so
+  // 'connection' is read (not injected) and a host without one simply serves no
+  // console API.
   ctx.inject(['webServer', 'agents'], (scope) => { registerRoutes(scope, runtime) })
 
   const native = detectNativeComposition(ctx)

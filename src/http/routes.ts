@@ -13,7 +13,7 @@ import { validatePromptLibrary } from '../prompts/validate.ts'
 import { NexusError } from '../runtime/errors.ts'
 import type { NexusRuntime } from '../runtime/service.ts'
 import { NEXUS_DOMAIN_NAME, runtimeSettingsSchema } from '../storage/domain.ts'
-import { guardConsoleRequest, guardConsoleWrite, HttpError, readConsoleJson } from './guards.ts'
+import { guardConsoleWrite, HttpError, readConsoleJson } from './guards.ts'
 import { inspectBackendRegistrations, inspectModelProviders, createModelInspector, createSubagentProviderRegistry } from './capabilities.ts'
 
 const saveShape = z.strictObject({ value: z.unknown(), expectedHash: z.string().min(1) })
@@ -97,20 +97,31 @@ export function registerRoutes(ctx: Context, runtime: NexusRuntime): () => void 
     }
     return agent
   }
-  const route: WebRoute & { readonly auth?: 'anonymous' } = {
+  /** The deployment's browser-trust decision, owned by its Connection service. */
+  interface TrustGate {
+    requestRejection(request: { headers: Record<string, string | string[] | undefined> }): 401 | 403 | undefined
+  }
+  const route = (gate: TrustGate): WebRoute & { readonly auth?: 'anonymous' } => ({
     kind: 'prefix', path: NEXUS_API_PREFIX,
     /**
      * Hosts from 0.2.3 on admit every request through `webserver/authorize` and
      * default an omitted rule to `required`, which answered this route with 503
-     * before its own guard ran. The route is its own fence — loopback transport,
-     * Host/Origin equality, Sec-Fetch-Site, and a CSRF token on writes — and
-     * 0.2.1/0.2.2 have no such rule at all, so it declares itself anonymous on
-     * the hosts that read the field.
+     * before its handler ran. Admission is that gate's decision; this route
+     * answers only after the deployment's own browser-trust fence (the
+     * Connection service) admitted the caller, which is why it declares itself
+     * anonymous to the gate on the hosts that read the field.
      */
     auth: 'anonymous',
     handler: async (req: IncomingMessage, res: ServerResponse) => {
       try {
-        guardConsoleRequest(req, ctx.webServer.protocol)
+        // Ask the deployment who may call, instead of re-deciding browser trust
+        // here: a loopback-only opinion refuses every tunneled or reverse-proxied
+        // GUI that the harness itself admits.
+        const rejection = gate.requestRejection({ headers: req.headers })
+        if (rejection !== undefined) {
+          throw new HttpError(rejection, rejection === 401 ? 'UNAUTHENTICATED' : 'UNSAFE_CALLER',
+            'This deployment does not trust the calling browser session.')
+        }
         assertAvailable()
         const url = new URL(req.url ?? '/', ctx.webServer.getOrigin())
         const path = url.pathname.slice(NEXUS_API_PREFIX.length)
@@ -186,11 +197,20 @@ export function registerRoutes(ctx: Context, runtime: NexusRuntime): () => void 
         send(res, failure.status, { error: { code: failure.code, message: failure.message } } satisfies ConsoleError)
       }
     },
-  }
+  })
   ctx.effect(() => {
     try {
       detachRuntime = runtime.attach('console-http', dispose)
-      unregister = ctx.webServer.register(route)
+      // The browser carrier mounts in its own row, in no guaranteed order relative
+      // to this one. Waiting for it keeps a late Connection from leaving the
+      // console API silently unregistered, and a host without it serves none.
+      const stopWaiting = ctx.inject(['connection'], (trustCtx) => {
+        const candidate = trustCtx.get('connection') as TrustGate | undefined
+        if (candidate === undefined || typeof candidate.requestRejection !== 'function') return
+        unregister = trustCtx.effect(() => trustCtx.webServer.register(route(candidate)), 'dsh-nexus console route')
+      })
+      const previousUnregister = unregister
+      unregister = () => { stopWaiting.dispose(); previousUnregister?.() }
     } catch (error) { dispose(); throw error }
     return dispose
   }, 'dsh-nexus console HTTP')

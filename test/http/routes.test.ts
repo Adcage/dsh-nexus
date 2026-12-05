@@ -4,6 +4,7 @@ import { request } from 'node:http'
 import { afterEach, describe, expect, it } from 'vitest'
 import WebServer from '@deepseek-ai/dsh-host-webserver'
 import { mountPresetHarness, type PresetHarness } from '../support/preset-harness.ts'
+import { mountTrustStub } from '../support/trust.ts'
 import { LIBRARY_TABLE, SETTINGS_TABLE, PROMPTS_TABLE } from '../../src/storage/domain.ts'
 import { BASE_PROMPT } from '../../src/prompts/base.ts'
 import { consoleRequest } from './transport.ts'
@@ -18,6 +19,7 @@ async function open() {
   const h = await mountPresetHarness()
   opened.push(h)
   await h.ctx.plugin(WebServer, { host: '127.0.0.1', port: 0 })
+  const trust = mountTrustStub(h.ctx)
   const runtime = await h.startNexus()
   const origin = h.ctx.webServer.getOrigin()
   async function send(path: string, method = 'GET', value?: unknown, headers: Record<string, string> = {}) {
@@ -32,7 +34,7 @@ async function open() {
     expect(value.csrfToken).toMatch(/^[a-f0-9]{64}$/)
     return { 'X-Nexus-CSRF': value.csrfToken }
   }
-  return { h, runtime, origin, send, token }
+  return { h, runtime, origin, send, token, trust }
 }
 /** node:http preserves hostile Host/duplicate headers that fetch may suppress. */
 function raw(origin: string, path: string, method: string, body?: Buffer | Buffer[], headers: Record<string, string | string[]> = {}): Promise<Response> {
@@ -285,6 +287,7 @@ describe('native console HTTP routes', () => {
     opened.push(h)
     const runtime = await h.startNexus()
     expect(h.ctx.get('webServer')).toBeUndefined()
+    mountTrustStub(h.ctx)
     const first = await h.ctx.plugin(WebServer, { host: '127.0.0.1', port: 0 })
     const originalOrigin = h.ctx.webServer.getOrigin()
     const cap = await raw(originalOrigin, 'capabilities', 'GET')
@@ -304,6 +307,27 @@ describe('native console HTTP routes', () => {
       const actor = await h.createAgent('still-headless-nexus', 'nexus')
       expect(runtime.isNexusAgent(actor)).toBe(true)
     } finally { await next.dispose() }
+  })
+
+  it('admits a proxied authority the deployment trusts and refuses the one it rejects', async () => {
+    const { trust, send } = await open()
+    // A tunnel or reverse proxy names its own authority; the deployment's fence
+    // decides. The route must not add a second, narrower opinion.
+    trust.setPolicy((request) => {
+      if (request.headers.host !== 'harness.example') return 403
+      const requested = request.headers.origin
+      return requested === undefined || new URL(String(requested)).host === 'harness.example' ? undefined : 403
+    })
+    const proxied = { Host: 'harness.example', Origin: 'https://harness.example' }
+    expect((await send('capabilities', 'GET', undefined, proxied)).status).toBe(200)
+    expect((await send('capabilities', 'GET', undefined, { Host: 'harness.example', Origin: 'https://evil.example' })).status).toBe(403)
+    expect((await send('capabilities', 'GET', undefined, { Host: 'other.example' })).status).toBe(403)
+    expect(trust.asked).toContain('harness.example')
+    let unauthorised = false
+    trust.setPolicy(() => { unauthorised = true; return 401 })
+    const refused = await send('capabilities', 'GET')
+    expect(refused.status).toBe(401)
+    expect(unauthorised).toBe(true)
   })
 
   it('does not retarget a request awaiting its body to a same-id replacement', async () => {
