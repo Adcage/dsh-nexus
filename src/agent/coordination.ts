@@ -500,6 +500,11 @@ export function createWriteCoordinator(
         state: 'held',
         released: false,
         retained: false,
+        // Replacing the root does not replace the live residency. Keep its
+        // identity: claimedAgents intentionally refuses to bind it a second
+        // time, and losing it would ignore its real disposal (or accept a
+        // different Agent's disposal as proof of cleanup).
+        childAgent: current?.childAgent,
       }
       // The check above and this insert are one synchronous step: a concurrent
       // acquire sees the record instead of racing it into the same tree.

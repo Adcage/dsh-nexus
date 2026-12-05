@@ -178,6 +178,23 @@ describe('writer isolation', () => {
     other.release()
   })
 
+  it('keeps the bound residency when its write scope changes and releases on disposal', async () => {
+    const { harness, parent, first, second } = await openScopes()
+    const coordinator = createWriteCoordinator(harness.ctx)
+    const childId = SessionId('moving-child')
+    await coordinator.acquire(parent, childId, first)
+    const child = await harness.createParent('moving-child')
+    await coordinator.acquire(parent, childId, second)
+
+    // A different residency with the same id is not a cleanup receipt.
+    harness.ctx.emit('agent/disposed', { agent: { id: childId } as Agent })
+    expect(coordinator.scopeOf(childId)?.root).toBe(await canonicalDirectory(second))
+    harness.ctx.emit('agent/disposed', { agent: child })
+    expect(coordinator.scopeOf(childId)).toBeUndefined()
+    const next = await coordinator.acquire(parent, SessionId('after-move'), second)
+    next.release()
+  })
+
   it('keeps the current tree when a same-child move is refused', async () => {
     const { harness, parent, first, second } = await openScopes()
     const coordinator = createWriteCoordinator(harness.ctx)

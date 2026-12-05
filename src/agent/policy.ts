@@ -19,13 +19,13 @@
  * narrower of the configured mode and the parent's current mode, and a request
  * that ends up read-only is admitted and recorded as a `read` child, so no write
  * lease is taken for authority the child does not have. `workspace-write` is
- * fenced by the native policy service against its session's workspace root — for
- * a delegated child that root is the delegating session's workspace, not the
- * subdirectory the child was asked to use. The lease therefore covers that
- * whole granted root, so one workspace has at most one writer child no matter
- * which subdirectories two children name. The requested directory stays the
- * child's working directory and must live inside the granted root. A parent
- * that is itself read-only cannot delegate write access at all.
+ * fenced by the native policy service. Admission conservatively reserves the
+ * parent's workspace; the creation hook re-resolves the child's actual root.
+ * Hosts through 0.2.2 derive it from the inherited session header, while 0.2.3
+ * prefers the live working-directory service and may narrow it to the requested
+ * subdirectory. Nexus leases that actual root without changing or widening the
+ * native grant. The requested directory must remain inside the parent's granted
+ * root. A read-only parent cannot delegate write access at all.
  *
  * `inherit` is a real widening of what a child may do, and it is the default the
  * operator chose: with a `danger-full-access` parent a writer child can write
@@ -34,14 +34,11 @@
  * writer rule is weaker under `inherit`; that trade is explicit and configurable
  * in the console rather than hidden.
  *
- * Product limitation, stated because it is a real capability boundary of the
- * installed SDK: there is no public way to give a child a narrower
- * `workspace-write` root than its session workspace (`SandboxPolicyService`
- * resolves the root from the immutable session header; `setSandboxMode` carries
- * only a mode). Parallel writers isolated by subdirectory or worktree under ONE
- * delegating session are therefore unsupported; a worktree-isolated writer works
- * only when that session's own workspace already is that worktree. Removing this
- * needs a public per-child root API, not a Nexus workaround.
+ * Cross-version limitation: `setSandboxMode` carries only a mode, and older
+ * hosts resolve the root from the immutable session header. Admission therefore
+ * does not promise parallel writers isolated by subdirectory under one parent,
+ * even when a newer host narrows each child's actual fence. A separate per-child
+ * root feature would need its own design rather than a compatibility workaround.
  *
  * Missing enforcement fails closed: without the shared policy service a child
  * whose policy record says "read" cannot be proven read-only, so admission and
@@ -323,11 +320,10 @@ export async function admitChildPolicy(
     : resolvePath(parentDirectory ?? parent.workspaceRoot, request.cwd)
   const cwd = await canonicalDirectory(requested)
 
-  // The native fence for a delegated child is this whole workspace root: the
-  // child session inherits the delegating session's header cwd, and the policy
-  // service derives `workspace-write` from exactly that root. A writer whose
-  // working directory left it could not write where it works, and its exclusive
-  // scope is the root itself; a read child may still be pointed anywhere.
+  // Reserve the parent workspace before a child exists. Older hosts inherit
+  // this fence; newer hosts may narrow it through workingDirectory, so the
+  // creation hook re-resolves and leases the child's actual native root.
+  // A read child may still be pointed anywhere.
   const grantedRoot = access === 'write' ? await canonicalDirectory(parent.workspaceRoot) : undefined
   if (access === 'write' && grantedRoot !== undefined && !scopeContains(grantedRoot, cwd)) {
     throw new NexusError(
