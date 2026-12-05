@@ -35,6 +35,7 @@ lib/            构建产物，**必须随源码提交**（Git 直装消费它�
 4. **自建时按可扩展、可维护设计。** 挂到已有服务或事件上而不是硬编码单一场景；对外契约（工具参数/输出、wire 类型、patch 行 id）保持向后兼容；新增能力优先做成可组合的模块，而不是给单次需求开洞。
 5. **不做无差异的壳。** 如果包一层原生只是为了"看起来更整洁"，却没有行为差异或额外约束，那一层就是负债。
 6. **选择要能被复核。** 设计文档里写清「为什么用原生 / 为什么自建 / 放弃的替代方案」；只在 commit message 里提一句不算留痕。
+7. **宿主的判定就是判定。** 某个决定（浏览器信任、沙箱边界、清理事实、会话归属）宿主已经实现并用来服务它自己的请求时，**直接调用它**，不要照着重写一个更窄的版本。自建的窄版本会在宿主支持的部署形态下必然失败，而单机默认路径全是绿的——真实例子就是 0.1.24 之前的控制台围栏：只信任 loopback Host，隧道与反代下整个面板 403。找不到公开入口时，先查它是否通过 Context 服务 / 事件 / 瀑布暴露（例：`ctx.connection.requestRejection`、`ctx.sandboxPolicy.resolve`、`fs/write-intent`），再考虑自建。
 
 ## 3. 命令
 
@@ -73,7 +74,7 @@ package.json "name"  ==  cordis.patch.yml 行 id  ==  src/index.ts `export const
 - 绝不注册不是自己声明的 slot（`slots.inject(ownerKey, cb)` 里做）。
 - 要改宿主已有控件：用**更低 priority shadow**，不要替换；相同 priority 会抛错。
 - slot 的 `inject` 工厂里不许抛异常——抛了会被静默退役一整个页面生命周期；跨界字段一律当可选。
-- 命名路由在自己实现里做 loopback / method / body-size 校验，别依赖启动 token。
+- **命名路由的浏览器信任不是我们的事。** 调用部署的 `ctx.connection.requestRejection({ headers })`（宿主：*applies the Host/Origin fence and requires an authenticated live Peer*），再自己校验 method / body 形状。**不要**自建 loopback-Host、端口相等、Origin 协议相等这类更窄的判定——0.1.24 之前正是它让隧道与反代下的面板全部 403，而其余界面正常。`connection` 由别的行挂载，用 `ctx.inject(['connection'], …)` 等它就绪，只读一次会让路由静默不注册。写入的 instance token 仍保留为第二道。
 - 浏览器半不 import 宿主 UI 包；样式只用 `--dsw-alias-*` token；文案走 `src/locale/{zh,en}.json`。
 
 ## 6. 工具契约（模型可见）
@@ -93,6 +94,8 @@ package.json "name"  ==  cordis.patch.yml 行 id  ==  src/index.ts `export const
 | `src/runtime/`、`src/http/routes.ts` | 冷路径、权限、路由围栏 |
 
 不可静默降级或提升权限。Windows 受限预设下 Git Bash 可能起不来（MSYS2 `0xC0000022`），工具会要求显式 `engine: "pwsh"`——这是设计，不要加自动 fallback。
+
+改动这些区域后，除三线矩阵外还要验证**部署形态**：带前缀的反代（`/ui/` 映射到上游）+ 非 loopback 域名（`--trusted-host`）。这类 bug 只在真实代理下显形，单机 loopback 测试永远是绿的。
 
 ## 8. Git 与发布
 
@@ -149,5 +152,17 @@ dsh plugin --profile <profile> add git+https://github.com/Adcage/dsh-nexus.git#v
 3. 真实 profile 组合（`--dump-config` 里有一行 `dsh-nexus`）
 4. 真实 DSH 会话（会话日志里 `agentPreset: nexus` + 模型收到的工具 schema）
 5. GUI 渲染
+6. 部署形态：带前缀的反代 + 非 loopback 域名（`--trusted-host`）；只跑 loopback 不算验证过部署
 
 上一层的通过**不能**当作下一层的证据。"装上了/entry active" ≠ "面板渲染正确"；本机没有浏览器自动化时，明确写"视觉检查未执行"。
+
+## 12. 版本与发布契约
+
+一个包名、一条版本线、一份产物；**不按宿主版本拆包名或拆变体**。宿主兼容性由 `engines.dsh` 范围 + 能力探测共同表达。
+
+1. **范围 = 证据。** `engines.dsh` 只能等于发布前 `node scripts/typecheck-matrix.mjs --run` 实际跑绿的宿主线；矩阵**不得**改写这个字段（改写会让“能测但装不上”的 bug 隐形，0.1.22 之前就踩过）。预发布上界收敛到下一 minor（`<0.2.3`、`<0.2.4`），不写 `<0.3.0` 替未测版本背书。
+2. **一条线挂了就二选一**：修好，或从范围里删掉。不允许留在范围里“大概能跑”。
+3. **发版门禁**：`pnpm check` + 三线 `--run` + `pnpm verify:runtime` 全绿；改动 `src/shell`、`src/agent`、`src/fs`、`src/runtime`、`src/http` 时加跑 `pnpm test:windows`，并做一次真实 profile + GUI 验收。
+4. **砍线 = 让老用户停在最后支持版**：新版本移除该线，发布说明写明“<老线> 用户请留在 <最后支持版本>”；不要 `npm unpublish`，回退走“发新补丁版 + 必要时移动 dist-tag”。
+5. **每次发布 bump 版本并打 tag**（同版本重装是静默空操作）；发布说明必带“支持的宿主线”对照表。
+6. 宿主破坏且能力探测盖不住时，插件升 **major**，旧 major 继续维护——才是有多版本并存的真实场景，仍然共用一个包名。
