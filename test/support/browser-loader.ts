@@ -197,6 +197,49 @@ export function createClientHost(options: ClientHostOptions = {}): ClientHost {
   return host
 }
 
+/** Bundles already materialized here, so a class keeps one identity per process. */
+const materialized = new Map<string, Record<string, unknown>>()
+
+/**
+ * Materialize one host client bundle by package specifier.
+ *
+ * From 0.2.3 on the host client packages are dynamic-plugin bundles: the file
+ * body only calls `window.__ModuleLoader__.load({ id, factory })` and never
+ * assigns `module.exports`, so Node's own `require()` hands back `{}`. This shim
+ * captures the entry, runs its factory, and resolves the factory's own requests
+ * the same way — recursively through this shim — so a bundle that needs
+ * `@deepseek-ai/dsh-client-ui-slots/client` (the renderer does from 0.2.3 on)
+ * receives the real `SlotCore` instead of an empty namespace.
+ *
+ * The calls a bundle may make are the browser platform seeds (`react`,
+ * `react-dom`, `@deepseek-ai/cordis`) and other host client bundles — those are
+ * the specifiers ending in `/client` — so each one materializes the same way.
+ * @param specifier - package subpath, e.g. `@deepseek-ai/dsh-client-ui-renderer/client`.
+ * @returns the exports the bundle produced.
+ */
+export function materializeClientBundle(specifier: string): Record<string, unknown> {
+  const path = createRequire(import.meta.url).resolve(specifier)
+  const known = materialized.get(path)
+  if (known !== undefined) return known
+  const requireFromBundle = createRequire(path)
+  const globals = globalThis as { window?: { __ModuleLoader__?: unknown } }
+  const previousWindow = globals.window
+  let entry: LoaderEntry | undefined
+  globals.window = { ...previousWindow, __ModuleLoader__: { load: (candidate: LoaderEntry) => { entry = candidate } } }
+  try {
+    new Function(readFileSync(path, 'utf8'))()
+  } finally {
+    if (previousWindow === undefined) delete globals.window
+    else globals.window = previousWindow
+  }
+  if (entry === undefined) throw new Error(`bundle ${specifier} never called window.__ModuleLoader__.load`)
+  const exports = entry.factory((requested) => requested.startsWith('@deepseek-ai/') && requested.endsWith('/client')
+    ? materializeClientBundle(requested)
+    : requireFromBundle(requested))
+  materialized.set(path, exports)
+  return exports
+}
+
 /**
  * Execute the built bundle behind a fake module loader.
  * @param bundlePath - absolute path to `lib/client.js`.

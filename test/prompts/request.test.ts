@@ -279,7 +279,10 @@ describe('the Nexus persona in a real request', () => {
 
     expect(system.startsWith('You are an AI agent powered by DeepSeek Harness.')).toBe(true)
     expect(system).toContain(BASE_PROMPT)
-    expect(system).toContain('M1 literal {{secret}} and ${HOME}\n  keep  spacing ')
+    // The module text survives verbatim apart from its own trailing blanks,
+    // which a host from 0.2.3 on trims while it joins consecutive sections
+    // (the double space inside the line is still the module's own).
+    expect(system).toContain('M1 literal {{secret}} and ${HOME}\n  keep  spacing')
     expect(system).toContain(`${THIRD_PARTY_SECTION} INTERPOLATED-VALUE`)
     expect(system).toContain(DEPLOYMENT_PERSONA_SUFFIX)
     expect(system).not.toContain(DEPLOYMENT_PERSONA_PREFIX)
@@ -288,7 +291,7 @@ describe('the Nexus persona in a real request', () => {
     expect(request.options.model).toBe('nexus-test-model')
     expect(conversationText(request.options)).not.toContain('M1 literal')
     expect(openCase.sessions.peek(agent).text).toBe(composePromptText([literal]))
-    expect(system).toContain(openCase.sessions.peek(agent).text)
+    expect(system).toContain(openCase.sessions.peek(agent).text.trimEnd())
   })
 
   it('leaves an unrelated Agent on the deployment persona instead of hijacking every agent', async () => {

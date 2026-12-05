@@ -13,8 +13,6 @@
  *
  * @module dsh-nexus/test/client/tool-views
  */
-import { readFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import { Context } from '@deepseek-ai/cordis'
 import { act, createElement, type ComponentType } from 'react'
 import { createRoot } from 'react-dom/client'
@@ -27,29 +25,18 @@ import { createConsoleStore } from '../../src/client/store.ts'
 import { createNexusApi } from '../../src/client/api.ts'
 import en from '../../src/locale/en.json' with { type: 'json' }
 import zh from '../../src/locale/zh.json' with { type: 'json' }
-import type { LoaderEntry } from '../support/browser-loader.ts'
+import { materializeClientBundle } from '../support/browser-loader.ts'
 import { clientFixture } from './fixture.ts'
 import { mountConsole } from './render.ts'
 
-const require = createRequire(import.meta.url)
 /** Wire names this plugin owns; every other name must keep its own view. */
 const NEXUS_KEYS = ['shell', 'web', 'agent'] as const
 
 /** Native SlotRegistry, materialized from the shipped renderer bundle. */
 function nativeRegistry(ctx: Context): SlotRegistry {
-  let captured: LoaderEntry | undefined
-  const previous = Object.getOwnPropertyDescriptor(window, '__ModuleLoader__')
-  Object.defineProperty(window, '__ModuleLoader__', { configurable: true, value: { load: (entry: LoaderEntry) => { captured = entry } } })
-  try {
-    const path = require.resolve('@deepseek-ai/dsh-client-ui-renderer/client')
-    new Function(readFileSync(path, 'utf8'))()
-    const exports = captured!.factory(require)
-    const Registry = exports.SlotRegistry as new (ctx: Context) => SlotRegistry
-    return new Registry(ctx)
-  } finally {
-    if (previous) Object.defineProperty(window, '__ModuleLoader__', previous)
-    else Reflect.deleteProperty(window, '__ModuleLoader__')
-  }
+  const exports = materializeClientBundle('@deepseek-ai/dsh-client-ui-renderer/client')
+  const Registry = exports.SlotRegistry as new (ctx: Context) => SlotRegistry
+  return new Registry(ctx)
 }
 
 interface Mounted {

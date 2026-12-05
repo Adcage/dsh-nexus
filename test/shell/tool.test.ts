@@ -61,6 +61,7 @@ import {
 } from '../support/fixtures.ts'
 import { createToolHarness, type ToolHarness } from '../support/harness.ts'
 import { toolSchemas } from '../support/tools.ts'
+import { observeInserted } from '../support/notices.ts'
 import { executeOnce } from '../support/execute.ts'
 
 /** Absolute working directory for every case; never a relative host path. */
@@ -1179,7 +1180,7 @@ describe('shell completion notices', () => {
     const noise = `${'x'.repeat(4000)}\n`
     const shell = await openShell({ script: () => ({ stdout: `${noise}Test Suites: 12 passed, 12 total\n` }) })
     const inserted: UserMessage[] = []
-    shell.harness.ctx.on('agent/inbox/inserted', ({ message }) => inserted.push(message))
+    observeInserted(shell.harness.ctx, (message) => message, inserted)
 
     const started = valueOf(await shell.call({ mode: 'run', command: 'run the suite', background: true }))
     await until(() => inserted.length === 1)
@@ -1198,7 +1199,7 @@ describe('shell completion notices', () => {
   it('states that a completed job produced no output instead of asking for a read', async () => {
     const shell = await openShell({ script: () => ({ stdout: '' }) })
     const inserted: UserMessage[] = []
-    shell.harness.ctx.on('agent/inbox/inserted', ({ message }) => inserted.push(message))
+    observeInserted(shell.harness.ctx, (message) => message, inserted)
 
     const started = valueOf(await shell.call({ mode: 'run', command: 'silent job', background: true }))
     await until(() => inserted.length === 1)
@@ -1210,7 +1211,7 @@ describe('shell completion notices', () => {
   it('wakes an idle owner once, carrying the resource id and real status', async () => {
     const shell = await openShell({ script: () => ({ staysOpen: true }) })
     const inserted: UserMessage[] = []
-    shell.harness.ctx.on('agent/inbox/inserted', ({ message }) => inserted.push(message))
+    observeInserted(shell.harness.ctx, (message) => message, inserted)
 
     const started = valueOf(await shell.call({ mode: 'run', command: 'notice me', background: true }))
     const resourceId = started.process!.resourceId
@@ -1269,7 +1270,7 @@ describe('shell completion notices', () => {
   it('does not notify a settlement during owner disposal', async () => {
     const shell = await openShell({ script: () => ({ staysOpen: true }) })
     const inserted: UserMessage[] = []
-    shell.harness.ctx.on('agent/inbox/inserted', ({ message }) => inserted.push(message))
+    observeInserted(shell.harness.ctx, (message) => message, inserted)
     const started = valueOf(await shell.call({ mode: 'run', command: 'teardown', background: true }))
     expect(started.process?.status).toBe('running')
     await shell.harness.dispose()

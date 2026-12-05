@@ -1,30 +1,17 @@
 // @vitest-environment jsdom
 /** Real rc.2 Cordis + native SlotRegistry; SDK browser factories use platform seeds. */
-import { readFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import { Context } from '@deepseek-ai/cordis'
 import type { PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots'
 import type { SlotRegistry } from '@deepseek-ai/dsh-client-ui-renderer/client'
 import { describe, expect, it, vi } from 'vitest'
 import { apply, NS } from '../../src/client/index.tsx'
 import en from '../../src/locale/en.json' with { type: 'json' }
-import { createClientHost, type LoaderEntry } from '../support/browser-loader.ts'
+import { createClientHost, materializeClientBundle } from '../support/browser-loader.ts'
 
-const require = createRequire(import.meta.url)
 function nativeRegistry(ctx: Context): SlotRegistry {
-  let captured: LoaderEntry | undefined
-  const previous = Object.getOwnPropertyDescriptor(window, '__ModuleLoader__')
-  Object.defineProperty(window, '__ModuleLoader__', { configurable: true, value: { load: (entry: LoaderEntry) => { captured = entry } } })
-  try {
-    const path = require.resolve('@deepseek-ai/dsh-client-ui-renderer/client')
-    new Function(readFileSync(path, 'utf8'))()
-    const exports = captured!.factory(require)
-    const Registry = exports.SlotRegistry as new (ctx: Context) => SlotRegistry
-    return new Registry(ctx)
-  } finally {
-    if (previous) Object.defineProperty(window, '__ModuleLoader__', previous)
-    else Reflect.deleteProperty(window, '__ModuleLoader__')
-  }
+  const exports = materializeClientBundle('@deepseek-ai/dsh-client-ui-renderer/client')
+  const Registry = exports.SlotRegistry as new (ctx: Context) => SlotRegistry
+  return new Registry(ctx)
 }
 
 describe('additive native console seats', () => {

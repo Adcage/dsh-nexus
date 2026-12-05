@@ -14,6 +14,7 @@ import { join } from 'node:path'
 import { afterAll, describe, expect, it } from 'vitest'
 import LocalJobRegistry from '@deepseek-ai/dsh-jobs-local'
 import { SessionId } from '@deepseek-ai/dsh-session'
+import type { StreamChunk } from '@deepseek-ai/dsh-llm'
 import type { ShellExecutionConfig } from '../../src/shell/engines.ts'
 import { createProcessController, type ProcessController } from '../../src/shell/jobs.ts'
 import type { CallOwner } from '../../src/runtime/owner.ts'
@@ -23,10 +24,12 @@ import {
   createScriptedLiveOutputReader,
   createScriptedOutputReader,
   createScriptedRawOutputReader,
+  type ModelRouteOptions,
   type ScriptedProcessScript,
   type SubprocessDoubleOptions,
 } from '../support/fixtures.ts'
 import { createToolHarness, type ToolHarness } from '../support/harness.ts'
+import { observeInserted } from '../support/notices.ts'
 
 /** Working directory for every command; absolute and never a session cwd. */
 const CWD = process.cwd()
@@ -65,10 +68,12 @@ async function openJobsHarness(
     readonly signal?: AbortSignal
     readonly sessionId?: string
     readonly jobs?: boolean
+    readonly model?: ModelRouteOptions
   } = {},
 ): Promise<JobsHarness> {
   const harness = await createToolHarness({
     cwd: CWD,
+    ...(options.model === undefined ? {} : { model: options.model }),
     ...(options.script === undefined ? {} : { subprocess: { script: options.script } }),
     ...(options.subprocess === undefined ? {} : { subprocess: options.subprocess }),
     ...(options.signal === undefined && options.sessionId === undefined
@@ -242,7 +247,7 @@ describe('background jobs', () => {
     const shell = await openJobsHarness({ script: () => ({ staysOpen: true }) })
     const owner = shell.harness.owner
     const notices: { readonly source: { readonly kind: string }; readonly content: readonly { readonly type: string; readonly text?: string }[] }[] = []
-    shell.harness.ctx.on('agent/inbox/inserted', ({ message }) => notices.push(message))
+    observeInserted(shell.harness.ctx, (message) => message, notices)
     const execution = await shell.harness.captureExecution()
     const started = await shell.controller.run(owner, execution, {
       command: 'long running work',
@@ -280,11 +285,25 @@ describe('background jobs', () => {
   })
 
   it('keeps waking an idle owner beyond four completions without user input', async () => {
-    const shell = await openJobsHarness({ script: () => ({ staysOpen: true }) })
+    // A successful turn needs a model route. Without one, 0.2.3 restores the
+    // claimed message after request failure; an empty inbox is not expected.
+    const shell = await openJobsHarness({
+      script: () => ({ staysOpen: true }),
+      model: {
+        provider: 'nexus-test',
+        model: 'notice-owner',
+        stream: async function* (): AsyncGenerator<StreamChunk> {
+          yield { type: 'block-start', index: 0, blockType: 'text' }
+          yield { type: 'text-delta', index: 0, text: 'acknowledged' }
+          yield { type: 'block-end', index: 0, block: { type: 'text', text: 'acknowledged' } }
+          yield { type: 'finish', reason: { kind: 'stop' } }
+        },
+      },
+    })
     const owner = shell.harness.owner
     const notices: { readonly source: { readonly kind: string } }[] = []
     let claimed = 0
-    shell.harness.ctx.on('agent/inbox/inserted', ({ message }) => notices.push(message))
+    observeInserted(shell.harness.ctx, (message) => message, notices)
     shell.harness.ctx.on('agent/inbox/claimed', ({ message }) => {
       if (message.source.kind === 'dsh-nexus') claimed += 1
     })
@@ -300,8 +319,7 @@ describe('background jobs', () => {
       await until(() => notices.length === index + 1)
       // Every settlement must open a turn and be claimed without any intervening
       // user input, including the fifth and later completions.
-      await until(() => owner.agent.status === 'idle')
-      expect(claimed).toBe(index + 1)
+      await until(() => claimed === index + 1 && owner.agent.status === 'idle')
       expect(owner.agent.inbox.nextStep).toHaveLength(0)
       expect(owner.agent.inbox.nextTurn).toHaveLength(0)
     }

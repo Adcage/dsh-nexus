@@ -173,8 +173,20 @@ it('HTTP apply leaves request A byte-identical and uninterrupted; B receives the
     const nextTurn = c.h.runTurn(actor, 'request B')
     await waitFor(() => c.h.heldSessions().includes(actor.id), 'request B at scripted external model transport')
     const next = c.h.requestsOf(actor.id)[1]!.options
-    expect(systemText(next)).toContain('NEW_COMPLETE_BODY {{literal}}')
-    expect(systemText(next)).not.toContain('OLD_ONLY_BODY')
+    const nextSystem = systemText(next)
+    expect(nextSystem).toContain('NEW_COMPLETE_BODY {{literal}}')
+    // 0.2.3 keeps superseded instructions in the request and announces the
+    // replacement after them; earlier hosts rewrote the section in place. The
+    // promise under test is that the old body stops governing, not that the
+    // host prunes it — so the old text may only appear before the note.
+    const replacement = 'The following replaces the earlier instructions from deployment:persona-prefix.'
+    const announced = nextSystem.indexOf(replacement)
+    if (announced === -1) {
+      expect(nextSystem).not.toContain('OLD_ONLY_BODY')
+    } else {
+      expect(nextSystem.slice(announced)).not.toContain('OLD_ONLY_BODY')
+      expect(nextSystem.indexOf('NEW_COMPLETE_BODY {{literal}}')).toBeGreaterThan(announced)
+    }
     c.h.release()
     await nextTurn
     const events = actor.session.snapshotEvents()

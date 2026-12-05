@@ -163,6 +163,23 @@ async function startChild(
   return { childId: SessionId(childId), child, cwd: admission.policy.cwd, activation }
 }
 
+/**
+ * Assert the native boundary and the lease agree, without forcing a host to
+ * grant more access. 0.2.1/0.2.2 use the inherited header workspace; 0.2.3 uses
+ * the child's working directory. Both must stay inside the parent workspace.
+ * @returns the canonical scope actually enforced for this residency.
+ */
+async function expectWriterScope(testCase: OpenCase, started: StartedChild): Promise<string> {
+  const { harness, coordinator } = testCase
+  const root = await canonicalDirectory(harness.ctx.sandboxPolicy.resolve({ session: started.child.session }).workspaceRoot)
+  expect([
+    directoryKey(await canonicalDirectory(harness.workspace)),
+    directoryKey(await canonicalDirectory(started.cwd)),
+  ]).toContain(directoryKey(root))
+  expect(coordinator.scopeOf(started.childId)).toEqual({ root, state: 'held' })
+  return root
+}
+
 /** Effective mode the enforcing families resolve for one live child. */
 function effectiveMode(testCase: OpenCase, child: Agent): SandboxMode {
   return testCase.harness.ctx.sandboxPolicy.resolve({ session: child.session }).mode
@@ -267,10 +284,9 @@ describe('child policy admission', () => {
     const started = await startChild(testCase, 'write-child', 'write', scope)
     await waitFor(() => harness.requestsOf('write-child').length === 1, 'the child model request')
     const policy = harness.ctx.sandboxPolicy.resolve({ session: started.child.session })
-    // A write child runs `workspace-write`; its boundary is the delegating
-    // session's granted workspace and never a wider tree.
+    // The host chooses the boundary; Nexus must lease exactly that boundary.
     expect(policy).toMatchObject({ mode: 'workspace-write' })
-    expect(directoryKey(policy.workspaceRoot)).toBe(directoryKey(harness.workspace))
+    const grantedRoot = await expectWriterScope(testCase, started)
 
     const inside = await harness.ctx.fs.resolve(join(scope, 'inside.txt'), {})
     await expect(
@@ -279,6 +295,12 @@ describe('child policy admission', () => {
     const outside = await harness.ctx.fs.resolve(join(harness.root, 'escaped.txt'), {})
     await expect(
       harness.ctx.fs.writeText(outside, 'escaped\n', { kind: 'createIfAbsent' }, undefined, policy),
+    ).rejects.toMatchObject({ code: 'FS_SANDBOX_DENIED' })
+    // Also test the actual fence, not just a directory outside the parent.
+    // On 0.2.3 this includes siblings of the requested child directory.
+    const aboveFence = await harness.ctx.fs.resolve(join(grantedRoot, '..', 'outside-child.txt'), {})
+    await expect(
+      harness.ctx.fs.writeText(aboveFence, 'escaped\n', { kind: 'createIfAbsent' }, undefined, policy),
     ).rejects.toMatchObject({ code: 'FS_SANDBOX_DENIED' })
     harness.releaseFor('write-child')
   })
@@ -425,8 +447,7 @@ describe('configurable child sandbox ceiling', () => {
 
     const writer = await startChild(testCase, 'ww-writer', 'write', scope)
     expect(effectiveMode(testCase, writer.child)).toBe('workspace-write')
-    const policy = harness.ctx.sandboxPolicy.resolve({ session: writer.child.session })
-    expect(directoryKey(policy.workspaceRoot)).toBe(directoryKey(harness.workspace))
+    await expectWriterScope(testCase, writer)
     const reader = await startChild(testCase, 'ww-reader', 'read', harness.workspace)
     expect(effectiveMode(testCase, reader.child)).toBe('read-only')
   })
@@ -583,8 +604,7 @@ describe('policy revalidation beyond creation', () => {
     await mkdir(scope, { recursive: true })
     const started = await startChild(testCase, 'pinned-writer', 'write', scope)
     await waitFor(() => harness.requestsOf('pinned-writer').length === 1, 'the child request')
-    const root = await canonicalDirectory(harness.workspace)
-    expect(coordinator.scopeOf(started.childId)).toEqual({ root, state: 'held' })
+    const root = await expectWriterScope(testCase, started)
 
     // Explicit fault setup, not a reproduction claim: a rejected start whose
     // native rollback failed leaves exactly this state, and the public pin is
@@ -652,12 +672,10 @@ describe('the leased scope is the workspace a writer can actually write', () => 
     const started = await startChild(testCase, 'writer-nested', 'write', nested)
     await waitFor(() => harness.requestsOf('writer-nested').length === 1, 'the child request')
 
-    // The requested directory stays the working directory; the enforced write
-    // root is the whole session workspace and is what the lease covers.
+    // Keep the requested working directory and follow the native write fence;
+    // never widen it merely to reproduce an older host's root.
     expect(directoryKey(started.cwd)).toBe(directoryKey(await canonicalDirectory(nested)))
-    expect(
-      directoryKey(harness.ctx.sandboxPolicy.resolve({ session: started.child.session }).workspaceRoot),
-    ).toBe(directoryKey(await canonicalDirectory(harness.workspace)))
+    await expectWriterScope(testCase, started)
     const lease = testCase.coordinator.acquire(testCase.parent, SessionId('other-writer'), harness.workspace)
     await expect(lease).rejects.toMatchObject({ code: 'WRITE_SCOPE_BUSY' })
     harness.releaseFor('writer-nested')

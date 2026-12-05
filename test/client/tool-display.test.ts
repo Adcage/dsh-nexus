@@ -12,8 +12,6 @@
  *
  * @module dsh-nexus/test/client/tool-display
  */
-import { readFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import { Context } from '@deepseek-ai/cordis'
 import type { SlotRegistry } from '@deepseek-ai/dsh-client-ui-renderer/client'
 import type { PropsRenderSlots } from '@deepseek-ai/dsh-client-ui-slots'
@@ -24,29 +22,19 @@ import { createConsoleStore, type ConsoleStore } from '../../src/client/store.ts
 import { DEFAULT_SETTINGS } from '../../src/runtime/defaults.ts'
 import type { RuntimeSettings } from '../../src/protocol.ts'
 import en from '../../src/locale/en.json' with { type: 'json' }
+import { materializeClientBundle } from '../support/browser-loader.ts'
 import { clientFixture, deferred } from './fixture.ts'
 import { button, input, mountConsole } from './render.ts'
 
-const require = createRequire(import.meta.url)
 /** Wire names this plugin owns; every other name must keep its own view. */
 const NEXUS_KEYS = ['shell', 'web', 'agent'] as const
 const SLOT = 'tool.call.toolview'
 
 /** Native SlotRegistry, materialized from the shipped renderer bundle. */
 function nativeRegistry(ctx: Context): SlotRegistry {
-  let captured: LoaderEntry | undefined
-  const previous = Object.getOwnPropertyDescriptor(window, '__ModuleLoader__')
-  Object.defineProperty(window, '__ModuleLoader__', { configurable: true, value: { load: (entry: LoaderEntry) => { captured = entry } } })
-  try {
-    const path = require.resolve('@deepseek-ai/dsh-client-ui-renderer/client')
-    new Function(readFileSync(path, 'utf8'))()
-    const exports = captured!.factory(require)
-    const Registry = exports.SlotRegistry as new (ctx: Context) => SlotRegistry
-    return new Registry(ctx)
-  } finally {
-    if (previous) Object.defineProperty(window, '__ModuleLoader__', previous)
-    else Reflect.deleteProperty(window, '__ModuleLoader__')
-  }
+  const exports = materializeClientBundle('@deepseek-ai/dsh-client-ui-renderer/client')
+  const Registry = exports.SlotRegistry as new (ctx: Context) => SlotRegistry
+  return new Registry(ctx)
 }
 
 /** A third-party view that claims one wire name at the default priority. */
@@ -91,11 +79,6 @@ interface Mounted {
   unload(): Promise<void>
   /** Unload the plugin and dispose the context; safe to call more than once. */
   readonly close: () => Promise<void>
-}
-
-interface LoaderEntry {
-  readonly id: string
-  readonly factory: (require: NodeRequire) => Record<string, unknown>
 }
 
 const mounted: Mounted[] = []
