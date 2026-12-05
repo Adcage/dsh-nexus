@@ -1,7 +1,7 @@
 # dsh-nexus 跨 DSH 版本兼容设计
 
 日期：2026-12-02
-状态：已实施（`f607820`）
+状态：兼容修复已实现；三条指定版本的离线矩阵通过，真实会话及 GUI 未验收。
 
 ## 1. 目标
 
@@ -17,15 +17,15 @@
 
 | 版本线 | 定位 | 验证强度 |
 | --- | --- | --- |
-| `0.2.2-rc.5` | **主基线**：`devDependencies` 锁定、`pnpm check` 默认跑 | typecheck + build + 674 用例全绿 |
-| `0.2.1-rc.2` | 兼容窗口内：现有用户环境 | `src/` typecheck + build（运行期不做承诺） |
-| `0.2.3-alpha.x` | 预览线：静态验证 + 运行期套件（未全绿），等 `rc`/正式版 | `src/` + 测试源码 typecheck + build + 离线套件 613/674 |
+| `0.2.2-rc.5` | **主基线**：`devDependencies` 锁定、`pnpm check` 默认跑 | host/client typecheck + build + 675 用例通过 |
+| `0.2.1-rc.2` | 兼容窗口内：现有用户环境 | `src/` 与 client typecheck + build + 离线套件通过 |
+| `0.2.3-alpha.3` | 已测预览版本，不外推至其他 alpha | host/client typecheck + build + 离线套件通过 |
 
 退场条件：`0.2.3` 转正式版（`latest` 指向 `0.2.3`）后删除 `0.2.1` 分支，`engines.dsh` 最低线提到 `0.2.2`，同时把兼容窗口改成 `0.2.2`/`0.2.3`。
 
 ## 3. 破坏点对照
 
-宿主半只暴露了 5 个真实破坏点，全部落在 `@deepseek-ai/dsh-subagent` 与 `@deepseek-ai/dsh-agent`：
+宿主半的主要契约差异如下；HTTP 准入和原生权限边界的运行期差异另见 §11：
 
 | 我们的用法 | 0.2.1-rc.2 | 0.2.2+ | 适配方式 |
 | --- | --- | --- | --- |
@@ -53,7 +53,7 @@ export function usesTreeOwnership(subagents: SubagentRuntime): boolean {
 
 ## 5. 宿主半适配层
 
-`src/agent/host-compat.ts` 是唯一的跨版本分支点，导出五个函数：
+子代理 API 的跨版本分支集中在 `src/agent/host-compat.ts`，导出五个函数；上下文根解析和 HTTP 能力注册表分别在所属边界模块适配，不在业务调用点散开：
 
 - `usesTreeOwnership(subagents)` — 判据本身。
 - `startChild(subagents, spec)` — 组装两版启动规格并调用 `startActivation`。
@@ -99,7 +99,7 @@ return output as ToolExecutionResult
 >=0.2.1-rc.2 <0.2.2 || >=0.2.2-rc.1 <0.2.3 || >=0.2.3-alpha.1 <0.3.0
 ```
 
-- 升级后必须删除 `pnpm-lock.yaml` 与 `node_modules` 重装：沿用旧锁会让 `dsh-agent-loop` 停在旧版本，运行期报 `does not provide an export named 'TOOL_RUNTIME_SCHEDULER'`。
+- 升级需同步相关宿主依赖并审查锁文件，避免 `dsh-agent-loop` 等间接包混用版本。矩阵在独立副本里生成该版本线的依赖解析，不删除用户工作区的锁文件作为通用修复。
 
 ## 8. 版本矩阵
 
@@ -111,13 +111,13 @@ return output as ToolExecutionResult
 | `0.2.2-rc.5` | `~4.1.0` | `1.1.0` | `3.19.0` | `4.6.6` | `src/` + 测试源码 |
 | `0.2.3-alpha.3` | `~4.2.0-alpha.2` | `1.2.0-alpha.2` | `3.19.0` | `4.6.6` | `src/` + 测试源码 |
 
-`0.2.1` 线不编译测试源码：`@deepseek-ai/dsh-fs-patch` 从 `0.2.2-alpha.3` 才有，而 `0.2.1` 的 `FileSystem` 没有补丁/删除/移动抽象成员，测试替身无法同时满足两版。宿主加载的是 `lib/`，所以这条线只验证产物能否构建。
+`0.2.1` 线不编译测试源码：`@deepseek-ai/dsh-fs-patch` 从 `0.2.2-alpha.3` 才有，而 `0.2.1` 的 `FileSystem` 没有补丁/删除/移动抽象成员，测试替身无法同时满足两版。该线仍通过 `--run` 执行转译后的测试；不承诺测试源码对旧 SDK 的静态类型兼容。
 
 矩阵不进默认门禁（每线约 20–40s 且需要联网安装），发版前跑。
 
 加 `--run`（`node scripts/typecheck-matrix.mjs --run`）会在 build 之后跑默认离线套件，这是三条线唯一的运行期证据来源。测试侧因此有两个约定：版本相关的断言读环境变量 `NEXUS_MATRIX_HOST`（矩阵按线注入），`0.2.1` 线借用 `0.2.2-rc.5` 的 `@deepseek-ai/dsh-fs-patch`（`applyHunks` 是纯函数）。
 
-副本放在仓库**同卷**的兄弟目录（`../.nexus-matrix/`），不放 `%TEMP%`：Windows 沙箱后端用 ACL 施加工作区围栏，而 `%TEMP%` 继承的权限会让两条 filesystem 策略用例假绿——实测放在 `%TEMP%` 时 `test/fs/policy.test.ts` 与 `test/agent/policy.test.ts` 各挂 1 条「工作区外写入被拒」，同卷则全绿。
+副本放在仓库同卷的兄弟目录（`../.nexus-matrix/`）。此前 `%TEMP%` 副本出现过不同的 filesystem 围栏结果；ACL 是否为原因未被独立证明，不据此声称已定位环境根因。
 
 ## 9. 验证证据
 
@@ -125,17 +125,35 @@ return output as ToolExecutionResult
 | --- | --- |
 | `pnpm typecheck`（host + client） | 0 错误 |
 | `pnpm build` | 成功 |
-| `pnpm test` | 46 文件 / 674 用例全通过 |
+| `pnpm check`（含默认测试） | 46 文件 / 677 用例通过 |
 | `pnpm check:matrix` | 三条线全绿（只 typecheck + build） |
-| `check:matrix --run` · `0.2.2-rc.5` | 46 文件 / 674 用例全通过 |
-| `check:matrix --run` · `0.2.1-rc.2` | 46 文件 / 674 用例全通过 |
-| `check:matrix --run` · `0.2.3-alpha.3` | 613 / 674（61 失败，见 §10） |
+| `node scripts/typecheck-matrix.mjs --run` · `0.2.2-rc.5` | 类型检查、构建、默认离线套件通过 |
+| 同上 · `0.2.1-rc.2` | 类型检查、构建、默认离线套件通过（测试源码不单独 typecheck） |
+| 同上 · `0.2.3-alpha.3` | 类型检查、构建、默认离线套件通过 |
+| `pnpm verify:runtime` | 包身份与静态接线检查通过 |
+| `pnpm test:windows`（主基线） | 13/13 通过 |
+| `pnpm test:integration`（主基线，原生服务 + 受控模型） | 16/16 通过 |
+| `dsh plugin add` 安装本包（`engines.dsh` 为范围） | 0.2.1-rc.2 / 0.2.2-rc.5 / 0.2.3-alpha.3 均无豁免地接受安装 |
+| 真实 GUI + DeepSeek（隔离 profile，`deepseek-official/deepseek-flash`） | 0.2.1-rc.2、0.2.2-rc.5、0.2.3-alpha.3 各一轮：read/write/edit/shell/agent 真实执行，两个 write 子代理串行释放 |
+| 真实 GUI：`0.2.3` 使用 Node 24.22.3 | 会话正常；此前 24.22.0 低于其声明下限 |
 
-未验证：真实 DSH 会话（`agentPreset: nexus` 的会话日志）、GUI 渲染。
+未验证：默认 GUI 服务（其 profile 装的是 0.1.19，且 URL 经 Cloudflare Access）、真实 Git Bash 在受限预设下的可用性（三版 GUI 均因 `0xC0000022` 改用 `engine: pwsh`）。
 
 ## 10. 已知限制
 
-1. `0.2.1` 的运行期回归靠 `check:matrix --run`（当前 674/674），但该线依赖 `isOwnedBy` 判所有权，与 `0.2.2` 的 `parentSession` 语义不完全等价，所以两条线各跑各的用例集，不做交叉断言。
+1. `0.2.1` 的运行期回归靠 `check:matrix --run`（当前通过），但该线依赖 `isOwnedBy` 判所有权，与 `0.2.2` 的 `parentSession` 语义不完全等价，所以两条线各跑各的用例集，不做交叉断言。
 2. 没有子代理句柄的 `0.2.2` 路径无法定向释放（宿主已删除 `drainChildren`），此时 `releaseChild` 不发原生调用，由 `stop` 按 scope 如实报告。
-3. `0.2.3` 的客户端槽位新增 `useTheme`/`useMediaQuery`/`useMobile` 等必填 hook；本插件通过 `ctx.slots.register` 的 `inject` 工厂拿宿主 props，`0.2.3` 的 client typecheck 已通过，但 GUI 渲染未实测。
-4. `0.2.3-alpha.3` 的运行期套件是 **613/674**，未全绿：61 条失败集中在 4 类，均属预览线 API 仍在移动的部分——① `test/client/*` 29 条：0.2.3 把 `dsh-client-ui-slots/client` 变成浏览器 bundle（`window.__ModuleLoader__.load(...)`），Node 里 require 拿不到 `SlotCore`，测试替身需要先造 `window` 再调 factory；② `test/http/*` 20 条：`/capabilities` 返回 503，说明 `assertAvailable()` 认为 runtime 未开放，需按 0.2.3 的 root 上下文语义复核单例判定；③ `test/shell/{jobs,tool}` 5 条：job 完成通知在 5s 内没有出现；④ `test/agent/policy` 5 条：工作区根路径大小写归一化不同（`E:\...` vs `e:\...`）与写租约冲突。两条真 bug 已修（`rootOf` 在 cordis ~4.2 的 `inject` 门禁、`releaseChild` 优先用句柄 `dispose()`），其余留待 0.2.3 转 `rc` 时再收敛。
+3. `0.2.3` 的客户端槽位新增 `useTheme`/`useMediaQuery`/`useMobile` 等必填 hook；本插件通过 `ctx.slots.register` 的 `inject` 工厂拿宿主 props，三个版本的 Nexus 面板与工具卡片已在真实 GUI 中渲染并可操作。
+4. 三线矩阵分别安装、构建，尚未证明同一份预构建产物逐线运行正确；但三个版本各自以打包 tarball 安装、登录真实模型运行过。0.2.3 的 GUI 验收使用 Node 24.22.3。
+5. 受限预设（`workspace-write`）下 Git Bash 起不来（MSYS2 `0xC0000022`），三个版本的真实 GUI 会话都复现了这一点，必须显式 `engine: pwsh`；这是宿主的既有行为，插件未加自动 fallback。
+
+## 11. 运行期失败的已核实原因与修复
+
+- HTTP 503 来自 0.2.3 的原生 WebServer：缺省认证为 required，而测试未提供 authorizer，并不是 Nexus 的 `assertAvailable()` 返回不可用。仅 Nexus 路由声明 anonymous，原有 loopback、Host/Origin、Sec-Fetch 和写操作 CSRF 围栏仍执行；未全局关闭认证。
+- 客户端测试按宿主的动态模块 factory 加载 slots bundle，再加载 renderer，不再把 Node require 返回的空命名空间当模块导出。它验证客户端 bundle 接线，不证明 GUI 已渲染。
+- 未配置模型的通知测试在 0.2.3 请求失败后，会看到同一消息被宿主重新入队。消息身份去重用于统计通知；连续十次唤醒的用例另外注册可成功答复的受控模型，仍要求每次被领取且最终 inbox 清空。原先“只是队列排空较慢”的判断不成立。
+- 0.2.1/0.2.2 的 sandbox 从不可变 session header 读根目录；0.2.3 优先从 working-directory 服务读取当前目录。插件不改工作目录、不追加授权来扩大写权。策略测试要求实际边界只能是父工作区或请求的子目录、租约与实际边界一致，并实测边界外写入被拒。
+- 真正的租约 bug：创建钩子按实际写边界替换预留租约时，旧记录绑定的 Agent 实例没有带入新记录。该实例已被标记为 claimed，无法再次绑定；结果既可能忽略真实实例的退出，也可能接受其他同 id 实例的退出。替换记录现在保留原实例身份。新增回归用例先拒绝错误实例的退出，再验证真实实例退出释放租约；已有冷恢复和串行 batch 用例也通过。
+- 提示词测试保留存储正文逐字相等的断言；仅对宿主最终渲染时的章节末尾空白做 `trimEnd()`，内文空白及模板字面量仍检查。
+- 真实 GUI 暴露的插件缺陷（离线套件未覆盖）：GUI 先创建空白 Agent、再由模式选择器绑定 Nexus，这条路径没有 `agent/created`，而 `agent/pre-step` 晚于提示词装配，所以六个 Nexus 工具全部被「不是 Nexus 预设」拒绝、人格也不生效。修法是改用宿主原生的 scoped `system-prompt/assemble` waterfall（在装配时 `await sessions.initialize(agent)` 后替换同名 persona 段）与 scoped `agent/pre-step` 成员登记，并用宿主自己的 `agentCarrier` 过滤 `agent-preset/selected`，不靠猜 preset id。新增两条 GUI 路径回归用例（选择进入、切走清除）。
+- 安装兼容同样是真实安装才暴露的：“engines.dsh” 曾钉死 `0.2.2-rc.5`，0.2.1/0.2.3 的 `dsh plugin add` 直接拒绝安装，而矩阵把该字段改成本线版本，看不见这个问题。现在包内保留 peer 范围，矩阵不再改写它，新增断言盯住范围。

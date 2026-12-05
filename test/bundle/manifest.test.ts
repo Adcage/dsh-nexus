@@ -65,11 +65,10 @@ describe('dsh-nexus package identity', () => {
     ])
   })
 
-  it('pins the runtime the package was built for', () => {
-    // The version matrix rewrites the pin per host line and passes the line's
-    // own version, so this case checks the pin follows the build rather than
-    // asserting one constant.
-    expect(manifest.engines.dsh).toBe(process.env.NEXUS_MATRIX_HOST ?? '0.2.2-rc.5')
+  it('allows installation on the supported host lines without an exemption', () => {
+    // Keep the shipped range intact in every matrix copy: a rewritten engine
+    // pin would hide installation failures on the other supported hosts.
+    expect(manifest.engines.dsh).toBe('>=0.2.1-rc.2 <0.2.2 || >=0.2.2-rc.1 <0.2.3 || >=0.2.3-alpha.1 <0.3.0')
     expect(manifest.engines.node).toBe('>=22.17.0')
   })
 

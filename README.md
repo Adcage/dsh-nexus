@@ -9,17 +9,19 @@
 
 ### 支持的 DSH 版本
 
-同一份产物服务三条宿主版本线，差异集中在 `src/agent/host-compat.ts`（能力探测，不读版本号）：
+目标是一份产物兼容三条宿主版本线；目前矩阵按版本分别安装依赖、构建并运行测试，不等于同一预构建产物已逐线验收。子代理 API 差异集中在 `src/agent/host-compat.ts`（能力探测，不读版本号）：
 
 | 版本 | 状态 | 验证 |
 | --- | --- | --- |
-| `0.2.2-rc.5` | 主基线，`devDependencies` 锁定 | typecheck + build + 674 用例 |
-| `0.2.1-rc.2` | 兼容窗口内 | `src/` typecheck + build |
-| `0.2.3-alpha.x` | 预览线 | `src/` + 测试源码 typecheck + build |
+| `0.2.2-rc.5` | 主基线，`devDependencies` 锁定 | typecheck + build + 离线套件 + 真实 GUI 会话 |
+| `0.2.1-rc.2` | 兼容窗口内 | `src/` 与 client typecheck + build + 离线套件 + 真实 GUI 会话 |
+| `0.2.3-alpha.3` | 已测预览版本（不外推到其他 alpha） | host/client typecheck + build + 离线套件 + 真实 GUI 会话 |
 
 `0.2.3` 转正式版后，兼容窗口改为 `0.2.2`/`0.2.3`；设计取舍见 `docs/plans/2026-12-02-dsh-version-compat-design.md`。
 
-升级 DSH 依赖时必须删除 `pnpm-lock.yaml` 与 `node_modules` 重装，否则会留下混合版本并在运行期报 `TOOL_RUNTIME_SCHEDULER` 一类缺失导出。
+升级 DSH 依赖时需同步相关宿主包并检查锁文件，避免混合版本的缺失导出；跨版本验证用隔离副本，不以删除工作区锁文件作为修复手段。
+
+验证边界：真实 GUI 会话是在隔离 profile 中、用已打包的 tarball 安装后跑的，模型为 `deepseek-official/deepseek-flash`；0.2.3 那轮使用 Node 24.22.3。日常 profile（装的是 0.1.19）和经 Cloudflare Access 的外网入口未重测。
 
 ## 安装
 

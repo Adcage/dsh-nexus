@@ -105,7 +105,8 @@ function pin(dir, line) {
   const path = join(dir, 'package.json')
   const pkg = JSON.parse(readFileSync(path, 'utf8'))
   pkg.dependencies.zod = line.zod
-  pkg.engines.dsh = line.host
+  // Preserve the distributable's engine range; pinning it here would hide
+  // a package that tests successfully but cannot be installed on that host.
   const named = {
     '@deepseek-ai/cordis': line.cordis,
     '@deepseek-ai/cordis-plugin-loader': line.loader,

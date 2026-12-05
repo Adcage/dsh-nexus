@@ -97,8 +97,17 @@ export function registerRoutes(ctx: Context, runtime: NexusRuntime): () => void 
     }
     return agent
   }
-  const route: WebRoute = {
+  const route: WebRoute & { readonly auth?: 'anonymous' } = {
     kind: 'prefix', path: NEXUS_API_PREFIX,
+    /**
+     * Hosts from 0.2.3 on admit every request through `webserver/authorize` and
+     * default an omitted rule to `required`, which answered this route with 503
+     * before its own guard ran. The route is its own fence — loopback transport,
+     * Host/Origin equality, Sec-Fetch-Site, and a CSRF token on writes — and
+     * 0.2.1/0.2.2 have no such rule at all, so it declares itself anonymous on
+     * the hosts that read the field.
+     */
+    auth: 'anonymous',
     handler: async (req: IncomingMessage, res: ServerResponse) => {
       try {
         guardConsoleRequest(req, ctx.webServer.protocol)

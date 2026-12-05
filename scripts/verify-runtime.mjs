@@ -106,8 +106,8 @@ if (existsSync(`${packageRoot}lib/client.js`)) {
 
 const runtimeVersion = manifest.engines?.dsh
 check(
-  'the declared runtime is a concrete version',
-  typeof runtimeVersion === 'string' && /^\d+\.\d+\.\d+/.test(runtimeVersion),
+  'the declared runtime allows the supported host lines',
+  runtimeVersion === '>=0.2.1-rc.2 <0.2.2 || >=0.2.2-rc.1 <0.2.3 || >=0.2.3-alpha.1 <0.3.0',
   runtimeVersion,
 )
 
