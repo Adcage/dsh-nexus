@@ -67,6 +67,37 @@ describe('nexus preset scope', () => {
     }
   }, 60_000)
 
+  it('initializes Nexus when the GUI selects it on an already-created blank Agent', async () => {
+    const harness = await mountPresetHarness({})
+    try {
+      const runtime = await harness.startNexus()
+      const agent = await harness.createAgent('gui-select-nexus', 'standard')
+      await harness.ctx.agentPresets.select(agent, NEXUS_PRESET_ID)
+      await harness.runTurn(agent, 'first GUI turn after selecting Nexus')
+      expect(runtime.isNexusAgent(agent)).toBe(true)
+      expect(harness.promptTextOf(agent)).toContain(NEXUS_PERSONA)
+      const read = await harness.call('read', { path: 'AGENTS.md' }, agent)
+      expect(read.isError, JSON.stringify(read.error)).toBe(false)
+    } finally {
+      await harness.dispose()
+    }
+  }, 60_000)
+
+  it('removes Nexus membership and persona when a blank Agent switches away', async () => {
+    const harness = await mountPresetHarness({})
+    try {
+      const runtime = await harness.startNexus()
+      const agent = await harness.createAgent('gui-leave-nexus', NEXUS_PRESET_ID)
+      expect(runtime.isNexusAgent(agent)).toBe(true)
+      await harness.ctx.agentPresets.select(agent, 'standard')
+      expect(runtime.isNexusAgent(agent)).toBe(false)
+      await harness.runTurn(agent, 'standard turn after deselecting Nexus')
+      expect(harness.promptTextOf(agent)).not.toContain(NEXUS_PERSONA)
+    } finally {
+      await harness.dispose()
+    }
+  }, 60_000)
+
   it('lets a spawned and a forked child inherit the nexus composition and policy', async () => {
     const harness = await mountPresetHarness({})
     try {

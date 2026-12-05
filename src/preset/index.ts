@@ -41,8 +41,8 @@
  * @module dsh-nexus/preset
  */
 
-import type { Context } from '@deepseek-ai/cordis'
-import type { Agent } from '@deepseek-ai/dsh-agent'
+import { Context } from '@deepseek-ai/cordis'
+import { agentCarrier, type Agent } from '@deepseek-ai/dsh-agent'
 import type { ToolDefinition, ToolRunContext } from '@deepseek-ai/dsh-tools'
 import { Config as NexusConfigSchema } from '../config.ts'
 import type { Config as NexusRowConfig } from '../config.ts'
@@ -222,23 +222,47 @@ export function apply(ctx: Context, config: NexusRowConfig): void {
     if (deny.length === 0) return
     restrictions.set(agent, agent.ctx.tools.restrict({ deny }))
   }
-  const onCreated = ctx.on('agent/created', ({ agent }) => {
-    if (memberships.has(agent)) return undefined
+  const enter = (agent: Agent): void => {
+    if (memberships.has(agent)) return
     memberships.set(agent, runtime.markNexusAgent(agent))
     applyRestrictions(agent)
-    return undefined
-  })
-  const onDisposed = ctx.on('agent/disposed', ({ agent }) => {
+  }
+  const leave = (agent: Agent): void => {
     restrictions.get(agent)?.()
     restrictions.delete(agent)
     memberships.get(agent)?.release()
     memberships.delete(agent)
+  }
+  const onCreated = ctx.on('agent/created', ({ agent }) => {
+    enter(agent)
+    return undefined
   })
+  // The GUI creates a blank Agent before its mode picker is used. Selecting
+  // Nexus rebinds that same Agent without another creation event. This native
+  // scope-filtered edge proves it is executing THIS generation before tools run.
+  const onStep = ctx.on('agent/pre-step', ({ agent }, next) => {
+    enter(agent)
+    return next()
+  })
+  // Selection has no scoped carrier, so consult DSH's own Agent carrier filter
+  // before entering. This distinguishes retained generations as well as preset
+  // ids and applies tool restrictions before the first schema is assembled.
+  const onSelected = ctx.on('agent-preset/selected', (sessionId) => {
+    const agent = ctx.agents.get(sessionId)
+    if (agent === undefined) return
+    leave(agent)
+    const carrier = agentCarrier(agent)
+    const filter = (carrier as unknown as { [Context.filter]: (ctx: Context) => boolean })[Context.filter]
+    if (filter.call(carrier, ctx)) enter(agent)
+  })
+  const onDisposed = ctx.on('agent/disposed', ({ agent }) => leave(agent))
   let membershipReleased = false
   const releaseMemberships = (): void => {
     if (membershipReleased) return
     membershipReleased = true
     onCreated()
+    onStep()
+    onSelected()
     onDisposed()
     for (const release of restrictions.values()) release()
     restrictions.clear()

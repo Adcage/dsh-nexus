@@ -178,6 +178,11 @@ class PromptSessionsHandle implements PromptSessions {
   async initialize(agent: Agent): Promise<PromptSnapshot> {
     this.assertAdmitting('initialize the Nexus prompt')
     const entry = this.entryFor(agent)
+    // Steady-state fast path: every prompt assembly asks again, and after the
+    // first resolution the answer is already published. Returning it here keeps
+    // the serialization queue (cold restore, concurrent apply) for the cases
+    // that actually need ordering instead of allocating a Promise chain per step.
+    if (entry.snapshot !== undefined && this.entries.get(agent) === entry) return entry.snapshot
     return this.serialize(entry.sessionId, () => this.resolveInitial(entry))
   }
 
