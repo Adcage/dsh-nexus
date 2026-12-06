@@ -406,16 +406,15 @@ export interface ChildPolicy {
 }
 
 /**
- * Durable evidence that one child's write scope was reserved.
+ * A write-scope reservation written by a build that serialized child writers.
  *
- * A reservation is written before the child is admitted, so a process that
- * stops without confirming the child's cleanup leaves proof behind instead of
- * silently freeing a tree a possibly live writer still uses. Only an explicit
- * release deletes the record; the record alone is never a cleanup claim.
+ * The table is legacy: the exclusive-writer rule it described is gone, and these
+ * rows are retired when the runtime opens. The shape stays so an existing store
+ * still opens and its leftovers can be deleted instead of being honored.
  */
 export interface WriteScopeRecord {
-  /** Child session id the scope was reserved for. */
+  /** Child session id the reservation belonged to. */
   readonly childId: string
-  /** Canonical root of the reserved tree. */
+  /** Canonical root it reserved. */
   readonly root: string
 }

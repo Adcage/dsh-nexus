@@ -21,7 +21,6 @@ import type { ToolExecutionResult } from '@deepseek-ai/dsh-tools'
 import { SubagentError, SubagentRuntime } from '@deepseek-ai/dsh-subagent'
 import { DEFAULT_SETTINGS, WAIT_MAX_MS } from '../../src/runtime/defaults.ts'
 import { createAgentTool } from '../../src/agent/tool.ts'
-import { createWriteCoordinator } from '../../src/agent/coordination.ts'
 import { registerChildPolicy } from '../../src/agent/policy.ts'
 import { executeOnce } from '../support/execute.ts'
 import { mountNexusStoreFixture, type NexusStoreFixture } from '../support/fixtures.ts'
@@ -54,14 +53,13 @@ afterEach(async () => {
   }
 })
 
-/** Mount one harness with the tool registered on a shared coordinator. */
+/** Mount one harness with the tool registered against the real store. */
 async function openCase(options: { hold?: boolean | 'children' } = {}): Promise<OpenCase> {
   const harness = await mountSubagentHarness({ hold: options.hold ?? false })
   const store = await mountNexusStoreFixture()
   const openStore = await store.open()
-  const coordinator = createWriteCoordinator(harness.ctx)
-  const disposePolicy = registerChildPolicy(harness.ctx, openStore, coordinator, () => DEFAULT_SETTINGS)
-  const definition = createAgentTool(harness.ctx, openStore, () => DEFAULT_SETTINGS, coordinator)
+  const disposePolicy = registerChildPolicy(harness.ctx, openStore, () => DEFAULT_SETTINGS)
+  const definition = createAgentTool(harness.ctx, openStore, () => DEFAULT_SETTINGS)
   const bodies: Promise<void>[] = []
   harness.register({
     ...definition,
@@ -183,7 +181,7 @@ describe('batch bounds and ordering', () => {
 })
 
 describe('parallel versus sequence write coordination', () => {
-  it('refuses the second parallel writer of one tree but runs both in sequence', async () => {
+  it('starts both parallel writers of one tree, and keeps sequence serial', async () => {
     const testCase = await openCase()
     const { harness } = testCase
     const scope = join(harness.workspace, 'shared-scope')
@@ -193,20 +191,24 @@ describe('parallel versus sequence write coordination', () => {
       { task: 'write right', access: 'write', cwd: scope },
     ]
 
+    // The host admits as many children as its concurrency limit allows; Nexus
+    // must not turn "two writers in one tree" into a refusal.
     const parallel = itemsOf(valueOf(await testCase.call({ action: 'batch', batchMode: 'parallel', tasks })))
-    expect(parallel[0]?.ok).toBe(true)
-    expect(parallel[1]?.ok).toBe(false)
-    expect(parallel[1]?.code).toBe('WRITE_SCOPE_BUSY')
-    // The accepted writer keeps its scope only until the native release.
+    expect(parallel.map((item) => item.ok)).toEqual([true, true])
+    expect(parallel[0]?.childId).not.toBe(parallel[1]?.childId)
     await waitFor(
-      () => harness.ctx.agents.get(SessionId(parallel[0]?.childId ?? '')) === undefined,
-      'the parallel writer release',
+      () => parallel.every((item) => harness.ctx.agents.get(SessionId(item.childId ?? '')) !== undefined),
+      'both parallel writers to be published',
+    )
+    harness.releaseAll()
+    await waitFor(
+      () => parallel.every((item) => harness.ctx.agents.get(SessionId(item.childId ?? '')) === undefined),
+      'both parallel writers to settle',
     )
 
-    // The refused item left no child behind, so the sequence batch starts clean.
     const sequence = itemsOf(valueOf(await testCase.call({ action: 'batch', batchMode: 'sequence', tasks })))
     expect(sequence.map((item) => item.ok)).toEqual([true, true])
-    // Each sequence item was released before the next started: one writer at a time.
+    // Each sequence item was released before the next started.
     expect(sequence[0]?.childId).not.toBe(sequence[1]?.childId)
   })
 

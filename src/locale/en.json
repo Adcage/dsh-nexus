@@ -92,7 +92,7 @@
   "childAccessWorkspaceWrite": "Workspace write",
   "childAccessReadOnly": "Read-only",
   "childAccessInheritHelp": "Inherit: a write child runs with this session's current mode (a read-only session stays read-only).",
-  "childAccessWorkspaceWriteHelp": "Workspace write: a write child may only write this session's workspace root, and holds that whole tree as its exclusive scope; a read child stays read-only.",
+  "childAccessWorkspaceWriteHelp": "Workspace write: a write child may only write this session's workspace root; a read child stays read-only. How many children run at once is the host's limit — Nexus reserves no tree.",
   "childAccessReadOnlyHelp": "Read-only: every child is read-only, whatever access the call asks for.",
   "childAccessWarning": "Warning: “Inherit the parent session” gives child agents the same rights as this session — including danger-full-access when this session runs unrestricted, so a child can then write outside the workspace. Pick a narrower ceiling if children must not write freely.",
   "roleProvider": "Default child provider route (optional)",

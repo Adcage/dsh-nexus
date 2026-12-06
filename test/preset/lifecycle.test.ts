@@ -189,7 +189,6 @@ describe('runtime identity', () => {
     expect(seen[0]).toBe(runtime)
     expect(seen[1]).toBe(runtime)
     expect(seen[1]?.store).toBe(runtime.store)
-    expect(seen[1]?.coordinator).toBe(runtime.coordinator)
     expect(seen[1]?.prompts).toBe(runtime.prompts)
     // One store was opened, so the singleton records were seeded exactly once.
     expect(fixture.listWrites().filter((entry) => entry === 'settings/current')).toHaveLength(1)
@@ -343,96 +342,42 @@ describe('prompt writes', () => {
   })
 })
 
-describe('write authority', () => {
-  it('retains an unresolved write scope across a restart and frees released scopes', async () => {
-    const { harness, fixture, runtime } = await openCase()
-    const parent = await harness.createParent('authority-parent')
-    const retainedRoot = join(harness.workspace, 'retained')
-    const releasedRoot = join(harness.workspace, 'released')
-    await mkdir(retainedRoot, { recursive: true })
-    await mkdir(releasedRoot, { recursive: true })
+describe('legacy write scopes', () => {
+  it('retires write-scope rows left by a build that serialized writers', async () => {
+    const harness = await mountSubagentHarness()
+    const fixture = await mountNexusStoreFixture({ ctx: harness.ctx })
+    const seeder = await fixture.open()
+    const legacyRoot = await canonicalDirectory(harness.workspace)
+    await seeder.putWriteScope({ childId: 'legacy-writer', root: legacyRoot })
+    await seeder.dispose()
 
-    await runtime.coordinator.acquire(parent, SessionId('retained-child'), retainedRoot)
-    runtime.coordinator.pin(SessionId('retained-child'))
-    const released = await runtime.coordinator.acquire(parent, SessionId('released-child'), releasedRoot)
-    released.release()
-    await runtime.coordinator.drain()
-
-    const status = await runtime.dispose()
-    expect(status.released).toBe(false)
-    expect(status.retainedScopes).toEqual([
-      {
-        childId: SessionId('retained-child'),
-        root: await canonicalDirectory(retainedRoot),
-        state: 'unconfirmed',
-      },
-    ])
-
-    // A restart: a fresh context with no Agent registry at all, over the same medium.
-    const restartedCtx = new Context()
-    const restartedFixture = await mountNexusStoreFixture({ ctx: restartedCtx, root: fixture.root })
-    const restarted = await mountRuntimeRow(restartedCtx)
+    // Opening the runtime must not honor the row: the workspace is admitted by
+    // the host's own concurrency and sandbox rules, so the residue is deleted.
+    const runtime = await mountRuntimeRow(harness.ctx)
     openCases.push({
       close: async () => {
-        await restarted.dispose()
-        await restartedFixture.dispose()
-        await restartedCtx.fiber.dispose()
+        await runtime.dispose()
+        await fixture.dispose()
+        await harness.dispose()
       },
     })
 
-    expect(restarted.coordinator.scopeOf(SessionId('retained-child'))).toEqual({
-      root: await canonicalDirectory(retainedRoot),
-      state: 'unconfirmed',
-    })
-    // The same tree stays refused: a restart is not a cleanup receipt.
-    await expect(restarted.coordinator.acquire(parent, SessionId('new-writer'), retainedRoot)).rejects.toMatchObject({
-      code: 'WRITE_SCOPE_BUSY',
-    })
-    // And an unresolved child cannot relock the same tree under its own id either.
-    await expect(
-      restarted.coordinator.acquire(parent, SessionId('retained-child'), retainedRoot),
-    ).rejects.toMatchObject({ code: 'WRITE_SCOPE_BUSY' })
-
-    // A positively released scope is reusable after the restart.
-    expect(restarted.coordinator.scopeOf(SessionId('released-child'))).toBeUndefined()
-    const reusable = await restarted.coordinator.acquire(parent, SessionId('released-child'), releasedRoot)
-    reusable.release()
-    expect(restarted.coordinator.scopeOf(SessionId('released-child'))).toBeUndefined()
+    expect(await runtime.store.listWriteScopes()).toEqual([])
+    expect(await fixture.readMedium()).not.toContain('legacy-writer')
+    // The runtime is fully usable: settings are seeded and readable afterwards.
+    expect(runtime.getSettings().value).toEqual(DEFAULT_SETTINGS)
   })
 
-  it('refuses a writer whose reservation could not be made durable first', async () => {
-    const { harness, fixture, runtime } = await openCase()
-    const parent = await harness.createParent('durable-parent')
-    const dir = join(harness.workspace, 'durable')
-    await mkdir(dir, { recursive: true })
+  it('opens repeatedly over the same medium without resurrecting a legacy row', async () => {
+    const harness = await mountSubagentHarness()
+    const fixture = await mountNexusStoreFixture({ ctx: harness.ctx })
+    const seeder = await fixture.open()
+    await seeder.putWriteScope({ childId: 'legacy-writer', root: await canonicalDirectory(harness.workspace) })
+    await seeder.dispose()
 
-    fixture.failNextPut('write_scopes')
-    await expect(runtime.coordinator.acquire(parent, SessionId('durable-child'), dir)).rejects.toThrow(
-      /refused the write/,
-    )
-    // No lease and no evidence: the writer was never admitted.
-    expect(runtime.coordinator.scopeOf(SessionId('durable-child'))).toBeUndefined()
-    expect(fixture.listWrites().filter((entry) => entry.startsWith('write_scopes/'))).toEqual([])
-
-    const admitted = await runtime.coordinator.acquire(parent, SessionId('durable-child'), dir)
-    expect(admitted.cwd).toBe(await canonicalDirectory(dir))
-    expect(fixture.listWrites()).toContain('write_scopes/durable-child')
-  })
-
-  it('keeps the reservation when the durable release itself fails', async () => {
-    const { harness, fixture, runtime } = await openCase()
-    const parent = await harness.createParent('release-parent')
-    const dir = join(harness.workspace, 'release')
-    await mkdir(dir, { recursive: true })
-
-    const lease = await runtime.coordinator.acquire(parent, SessionId('release-child'), dir)
-    fixture.failNextDelete('write_scopes')
-    lease.release()
-
-    // The release is explicit, but the durable truth is unknown: it is reported
-    // and the record survives, so a restart still refuses the tree.
-    await expect(runtime.coordinator.drain()).rejects.toThrow(/refused the delete/)
-    await expect(runtime.coordinator.acquire(parent, SessionId('release-writer'), dir)).resolves.toBeDefined()
+    const first = await mountRuntimeRow(harness.ctx)
+    expect(await first.store.listWriteScopes()).toEqual([])
+    await first.dispose()
 
     const restartedCtx = new Context()
     const restartedFixture = await mountNexusStoreFixture({ ctx: restartedCtx, root: fixture.root })
@@ -442,43 +387,11 @@ describe('write authority', () => {
         await restarted.dispose()
         await restartedFixture.dispose()
         await restartedCtx.fiber.dispose()
+        await fixture.dispose()
+        await harness.dispose()
       },
     })
-    expect(restarted.coordinator.scopeOf(SessionId('release-child'))).toMatchObject({ state: 'unconfirmed' })
-    await expect(
-      restarted.coordinator.acquire(parent, SessionId('release-writer'), dir),
-    ).rejects.toMatchObject({ code: 'WRITE_SCOPE_BUSY' })
-  })
-
-  it('refuses an older release or disposal that would unlock a newer reservation', async () => {
-    const { harness, runtime } = await openCase()
-    const dir = join(harness.workspace, 'stale')
-    await mkdir(dir, { recursive: true })
-    const child = await harness.createParent('stale-child')
-
-    const older = await runtime.coordinator.acquire(child, child.id, dir)
-    older.release()
-    const newer = await runtime.coordinator.acquire(child, child.id, dir)
-
-    // The old release handle is idempotent and cannot remove the new reservation.
-    older.release()
-    expect(runtime.coordinator.scopeOf(child.id)).toMatchObject({ state: 'held' })
-    await expect(runtime.coordinator.acquire(child, SessionId('third-writer'), dir)).rejects.toMatchObject({
-      code: 'WRITE_SCOPE_BUSY',
-    })
-
-    // The native registry cannot dispose one live Agent while a newer
-    // reservation for the same id exists, so this event is injected: the
-    // assertion is only that a disposal of the known earlier residency is
-    // refused, not that native disposal happened here.
-    harness.ctx.emit('agent/disposed', { agent: child })
-    expect(runtime.coordinator.scopeOf(child.id)).toMatchObject({ state: 'held' })
-
-    // The newer reservation is still the live one and releases normally.
-    newer.release()
-    expect(runtime.coordinator.scopeOf(child.id)).toBeUndefined()
-    const next = await runtime.coordinator.acquire(child, SessionId('next-writer'), dir)
-    next.release()
+    expect(await restarted.store.listWriteScopes()).toEqual([])
   })
 })
 
@@ -512,7 +425,6 @@ describe('teardown', () => {
     expect(status).toMatchObject({
       released: false,
       unconfirmedResources: ['unconfirmed-worker: proc-1'],
-      retainedScopes: [],
       failures: [],
     })
     // Nothing outside the attached resources was stopped: both native Agents live.
@@ -528,18 +440,13 @@ describe('teardown', () => {
     membership.release()
   })
 
-  it('reports a clean drain when every owned resource and scope confirmed cleanup', async () => {
-    const { harness, runtime } = await openCase()
-    const parent = await harness.createParent('clean-parent')
-    const dir = join(harness.workspace, 'clean')
-    await mkdir(dir, { recursive: true })
-    const lease = await runtime.coordinator.acquire(parent, SessionId('clean-child'), dir)
-    lease.release()
+  it('reports a clean drain when every owned resource confirmed cleanup', async () => {
+    const { runtime } = await openCase()
     runtime.attach('controller', () => ({ released: true, unconfirmed: [] }))
 
     const status = await runtime.dispose()
 
-    expect(status).toMatchObject({ released: true, unconfirmedResources: [], retainedScopes: [], failures: [] })
+    expect(status).toMatchObject({ released: true, unconfirmedResources: [], failures: [] })
   })
 })
 
@@ -584,7 +491,7 @@ describe('shell surface cleanup', () => {
     expect(await surface.dispose()).toBe(report)
   })
 
-  it('makes the runtime drain report the unconfirmed range and the retained write scope', async () => {
+  it('makes the runtime drain report the unconfirmed range', async () => {
     const { harness, surface } = await openSurface()
     const fixture = await mountNexusStoreFixture({ ctx: harness.ctx })
     const runtime = await mountRuntimeRow(harness.ctx)
@@ -595,12 +502,10 @@ describe('shell surface cleanup', () => {
       },
     })
 
-    const parent = harness.owner.agent
-    const dir = join(harness.owner.agent.session.header.cwd ?? harness.owner.agent.session.header.cwd ?? process.cwd())
+    const dir = join(harness.owner.agent.session.header.cwd ?? process.cwd())
     await mkdir(dir, { recursive: true })
-    // A writer child's reservation is durable authority; a shell range that
-    // cannot prove cleanup is a second, independent uncertainty.
-    await runtime.coordinator.acquire(parent, SessionId('writer-with-hung-shell'), dir)
+    // A shell range that cannot prove cleanup is reported on its own; it no
+    // longer implies a reserved workspace.
     const run = await harness.call('shell', { mode: 'run', command: 'sleep', background: true })
     expect(run.isError, JSON.stringify(run)).toBe(false)
     const resourceId = (run.value as { process: { resourceId: string } }).process.resourceId
@@ -609,12 +514,6 @@ describe('shell surface cleanup', () => {
     const status = await runtime.dispose()
     expect(status.released).toBe(false)
     expect(status.unconfirmedResources.join('\n')).toContain(resourceId)
-    expect(status.retainedScopes.map((scope) => scope.childId)).toContain(SessionId('writer-with-hung-shell'))
-    // The Agent's disposal alone did not release the reservation: it is still
-    // the durable authority a restart will refuse.
-    expect(runtime.coordinator.retainedScopes().map((scope) => scope.childId)).toContain(
-      SessionId('writer-with-hung-shell'),
-    )
   })
 })
 
@@ -635,7 +534,7 @@ describe('managed resource cleanup facts', () => {
     return { harness, runtime }
   }
 
-  it('keeps the write scope when a stopped child still owns an unconfirmed shell range', async () => {
+  it('reports a stopped child whose shell range stayed unresolved, without locking the tree', async () => {
     const { harness, runtime } = await openNexusComposition(() => ({ staysOpen: true, cleanupUnconfirmed: true }))
     try {
       const parent = await harness.createAgent('hung-range-parent', NEXUS_PRESET_ID)
@@ -649,8 +548,6 @@ describe('managed resource cleanup facts', () => {
       const childId = (started.value as { childId: string }).childId
       const child = harness.ctx.agents.get(childId as never)
       expect(child).toBeDefined()
-      const root = await canonicalDirectory(harness.workspace)
-      expect(runtime.coordinator.scopeOf(childId as never)).toEqual({ root, state: 'held' })
 
       // The child owns a real managed range through the shipped controllers; the
       // provider can settle the parent but never proves the range empty.
@@ -659,28 +556,25 @@ describe('managed resource cleanup facts', () => {
 
       const stopped = await harness.call('agent', { action: 'stop', childId }, parent)
       expect(stopped.isError, JSON.stringify(stopped)).toBe(false)
-      // The driver ending is not cleanup: the tree stays refused and `stop` says so.
-      expect(stopped.value).toMatchObject({ released: false, scopeRetained: root })
-      expect(runtime.coordinator.scopeOf(childId as never)).toEqual({ root, state: 'unconfirmed' })
+      // `stop` reports what the native release proved: the child is gone.
+      expect(stopped.value).toMatchObject({ released: true })
+      expect(harness.ctx.agents.get(childId as never)).toBeUndefined()
 
-      // The durable reservation survives, so a restart refuses the tree as well.
-      expect(await runtime.store.listWriteScopes()).toContainEqual({ childId, root })
-      expect(await harness.fixture.readMedium()).toContain(childId)
-
-      // No second writer may enter the tree while the range is unresolved.
+      // A range the host cannot prove empty is a cleanup report, not a
+      // reservation: the durable table stays empty and the workspace is free.
+      expect(await runtime.store.listWriteScopes()).toEqual([])
       const rival = await harness.call(
         'agent',
         { action: 'start', task: 'rival writer', context: 'spawn', access: 'write' },
         parent,
       )
-      expect(rival.isError).toBe(true)
-      expect(String(rival.error?.message)).toMatch(/write scope/)
+      expect(rival.isError, JSON.stringify(rival.error)).toBe(false)
     } finally {
       await harness.dispose()
     }
   }, 120_000)
 
-  it('releases the write scope when the stopped child owns nothing unresolved', async () => {
+  it('stops a child cleanly without leaving any write-scope record', async () => {
     const { harness, runtime } = await openNexusComposition()
     try {
       const parent = await harness.createAgent('clean-child-parent', NEXUS_PRESET_ID)
@@ -692,15 +586,10 @@ describe('managed resource cleanup facts', () => {
       )
       expect(started.isError, JSON.stringify(started)).toBe(false)
       const childId = (started.value as { childId: string }).childId
-      const root = await canonicalDirectory(harness.workspace)
-      expect(runtime.coordinator.scopeOf(childId as never)).toEqual({ root, state: 'held' })
 
       const stopped = await harness.call('agent', { action: 'stop', childId }, parent)
       expect(stopped.isError, JSON.stringify(stopped)).toBe(false)
-      // Genuine clean case: no pending start, no live range, no failed start.
       expect(stopped.value).toMatchObject({ released: true })
-      expect(runtime.coordinator.scopeOf(childId as never)).toBeUndefined()
-      await runtime.coordinator.drain()
       expect(await runtime.store.listWriteScopes()).toEqual([])
     } finally {
       await harness.dispose()

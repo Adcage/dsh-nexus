@@ -130,7 +130,7 @@ dsh plugin --profile <profile> add <绝对路径>/dist/dsh-nexus-<version>.tgz
 - `agents.childAccess`（默认 `inherit`）：`inherit` 让写子 Agent 继承父会话**当前**权限；`workspace-write` 把写子 Agent 限于父会话工作区；`read-only` 把所有子 Agent 限为只读。工具的 `access: "read"` 永远只读，`access: "write"` 还要受此设置与父权限双重限制；父会话自己只读时仍会拒绝写委派。旧记录缺字段按默认值加载，非法值则按只读处理，不会扩大权限。
 - `agents.role.provider`（可选）：默认子模型提供方路由，与原有 `agents.role.model` 配合。路由名请到 **DSH 设置 → 模型／子 Agent** 查看（例如订阅插件提供的路由），不是账号名或模型 id。工具 `start` 和 `batch.tasks` 中显式的 `provider`／`model` 优先；留空则使用角色默认，再未配置才沿用父会话路由／模型。空白 provider 视作未提供，模型 id 由所选 provider 解释；未知路由会按名字报 Nexus 错误，**不会偷偷退回父路由**。
 
-**权限警告：`inherit` 给子 Agent 与父会话相同的权限。父会话是 `danger-full-access` 时，写子 Agent 也不受工作区边界限制，可以写到工作区外。** 如需工作区限制或只读，请显式选更窄选项。持久策略记录、深度上限与工作区根目录的独占写租约仍保留；继承完全访问时，租约不能隔离工作区之外的写入。
+**权限警告：`inherit` 给子 Agent 与父会话相同的权限。父会话是 `danger-full-access` 时，写子 Agent 也不受工作区边界限制，可以写到工作区外。** 如需工作区限制或只读，请显式选更窄选项。持久策略记录与深度上限仍保留；**并发完全交给宿主**：Nexus 不再为工作区加独占写锁，同一工作区可以同时跑多个写子 Agent（含其他会话派发的），也不会出现“一个子 Agent 卡住导致整个项目不能派发”的情况。重叠修改请用任务拆分或 git worktree 隔离。
 
 提供方框使用宿主公开的 `llm.listProviders()` 列出路由建议；离开提供方框或聚焦模型框时，才通过 `llm.listModels(provider)` 懒加载 `provider / model` 建议（最长等待 1.5 秒，失败或超时不影响控制台）。两个输入框仍可自由填写，目录不是白名单，不会把未列出的模型拒之门外，也不会修改 DSH 的账号或模型配置。控制台仅返回路由名与模型 id，不返回连接配置或凭据。
 

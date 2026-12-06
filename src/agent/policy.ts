@@ -17,57 +17,40 @@
  * mode, `workspace-write` keeps the historical ceiling, and `read-only` caps
  * every child. A setting can only narrow, never widen: the ceiling is always the
  * narrower of the configured mode and the parent's current mode, and a request
- * that ends up read-only is admitted and recorded as a `read` child, so no write
- * lease is taken for authority the child does not have. `workspace-write` is
- * fenced by the native policy service. Admission conservatively reserves the
- * parent's workspace; the creation hook re-resolves the child's actual root.
- * Hosts through 0.2.2 derive it from the inherited session header, while 0.2.3
- * prefers the live working-directory service and may narrow it to the requested
- * subdirectory. Nexus leases that actual root without changing or widening the
- * native grant. The requested directory must remain inside the parent's granted
- * root. A read-only parent cannot delegate write access at all.
+ * that ends up read-only is admitted and recorded as a `read` child.
+ * `workspace-write` is fenced by the native policy service, which is the one
+ * authority over what any Agent may write.
  *
- * `inherit` is a real widening of what a child may do, and it is the default the
- * operator chose: with a `danger-full-access` parent a writer child can write
- * outside the leased workspace root, because that is the parent's own access.
- * The lease still records the workspace tree as its scope, so the exclusive
- * writer rule is weaker under `inherit`; that trade is explicit and configurable
- * in the console rather than hidden.
+ * Concurrency is the host's decision, not Nexus's. How many children one tree
+ * may run is `maxActiveSubagents` plus the delegation depth cap; which files
+ * each of them may touch is the sandbox policy. Nexus therefore admits any
+ * number of children, writers included, and never blocks a delegation because
+ * another child — of this session or of any other Nexus session — writes the
+ * same workspace. Task splitting and git worktrees are how overlapping edits are
+ * kept apart, exactly as they are with the stock delegation tool. (An earlier
+ * build serialized writers by workspace root; that rule was stricter than the
+ * host and is gone.)
  *
- * Cross-version limitation: `setSandboxMode` carries only a mode, and older
- * hosts resolve the root from the immutable session header. Admission therefore
- * does not promise parallel writers isolated by subdirectory under one parent,
- * even when a newer host narrows each child's actual fence. A separate per-child
- * root feature would need its own design rather than a compatibility workaround.
+ * The requested directory must remain inside the parent's granted root, which is
+ * a real boundary rather than bookkeeping: `setSandboxMode` carries only a mode
+ * and the host resolves the write root from the session, so a child pointed
+ * outside it could not be enforced. A read-only parent cannot delegate write
+ * access at all.
  *
  * Missing enforcement fails closed: without the shared policy service a child
  * whose policy record says "read" cannot be proven read-only, so admission and
  * the creation hook both refuse.
  *
- * A rejected native start does NOT authorize deleting the record. The native
- * runtime swallows a failed rollback (`materializeTracked` calls
+ * A rejected native start does NOT authorize deleting the policy record. The
+ * native runtime swallows a failed rollback (`materializeTracked` calls
  * `rollbackUnpublished(...).catch(() => void 0)`; `startExternal` only warns),
  * and the agent factory runs `detachAgent()`/`detachSession()` in a `finally`
  * BEFORE it throws the collected teardown failures — so an empty Agent/Session
  * registry is negative evidence that can occur while a published child is still
- * alive. Public API therefore offers no positive "nothing was created" receipt
- * for a start that was attempted, and the reservation (policy record plus write
- * lease) stays held and pinned: absence of an Agent, a replaced Agent for the
- * same session id, and a later disposal of that child id are all negative
- * evidence, so none of them releases it. The consequence is stated rather than
- * hidden: a reservation whose rollback silently failed and whose child is
- * already gone has no public path to release it, `stop` on that id is an
- * accepted no-op that does NOT clear the lease, and it is never force-unlocked.
- *
- * A retained scope also refuses a NEW writing residency of the same child. A
- * cold continuation materializes a second Agent for the same session id, and
- * `agent/created` fires for it (`source: "resume"`); re-acquiring the same id
- * for the same tree would otherwise hand the pinned scope to that new writer
- * while the earlier residency's cleanup is still unproven. The creation hook
- * therefore refuses it with `WRITE_SCOPE_BUSY` before its first request. A
- * resident child is unaffected because a wake does not fire `agent/created`, and
- * an ordinary cold resume is unaffected because its lease was released on the
- * confirmed disposal edge before the resume.
+ * alive. The record stays, because it is the only narrowing and recovery
+ * authority for that id. It no longer reserves anything: a retained id blocks no
+ * other delegation, and a later start of that same id is admitted on its own
+ * merits.
  *
  * @module dsh-nexus/agent/policy
  */
@@ -85,7 +68,7 @@ import type { ChildAccessSetting, ChildPolicy, RuntimeSettings } from '../protoc
 import type { CallOwner } from '../runtime/owner.ts'
 import { NexusError } from '../runtime/errors.ts'
 import type { NexusStore } from '../storage/store.ts'
-import { canonicalDirectory, scopeContains, type WriteCoordinator, type WriteLease } from './coordination.ts'
+import { canonicalDirectory, scopeContains } from './coordination.ts'
 
 /** Filesystem access granted to one child. */
 export type ChildAccess = 'read' | 'write'
@@ -116,16 +99,14 @@ export interface ChildAdmissionRequest {
 export interface ChildAdmission {
   /** The record persisted before the native child was published. */
   readonly policy: ChildPolicy
-  /** The lease a write child holds for its actual granted workspace root. */
-  readonly lease: WriteLease | undefined
   /**
-   * Release a reservation whose native start was NEVER attempted.
+   * Forget an admission whose native start was NEVER attempted.
    *
    * This is the admission-only path (`admitChildPolicy` succeeded but the caller
    * decided not to start the child) and it is genuinely safe cleanup: no native
    * work exists, so nothing can be alive. Never call it after a rejected
    * `startActivation`: absence of a live Agent or Session is not a cleanup
-   * receipt (see the module note), so that path keeps the record and the scope.
+   * receipt (see the module note), so that path keeps the record.
    */
   releaseUnstarted(): Promise<void>
 }
@@ -269,18 +250,25 @@ async function grantedWorkspaceRoot(service: SandboxPolicyService, session: Sess
  * activation with {@link ChildAdmission.policy}'s canonical directory.
  * @param ctx - context providing the policy and directory services.
  * @param store - durable store that keeps the child policy.
- * @param coordinator - shared write coordinator.
+ * Admit one child: validate and canonicalize its directory, then persist its
+ * policy.
+ *
+ * Admission bounds where a child may run; it reserves no tree. The host decides
+ * how many children may run, so two writers of one workspace are admitted side
+ * by side.
+ * Nothing is published here; the caller starts the native
+ * activation with {@link ChildAdmission.policy}'s canonical directory.
+ * @param ctx - context providing the policy and directory services.
+ * @param store - durable store that keeps the child policy.
  * @param owner - exact caller authorizing the child.
  * @param request - reserved id, directory, access, depth cap and configured ceiling.
  * @returns the admission.
  * @throws NexusError `INVALID_ARGUMENT` for a refused directory, access or depth.
- * @throws NexusError `WRITE_SCOPE_BUSY` when the granted workspace already has a writer.
  * @throws NexusError `UNSUPPORTED_CAPABILITY` when enforcement is unavailable.
  */
 export async function admitChildPolicy(
   ctx: Context,
   store: NexusStore,
-  coordinator: WriteCoordinator,
   owner: CallOwner,
   request: ChildAdmissionRequest,
 ): Promise<ChildAdmission> {
@@ -320,10 +308,8 @@ export async function admitChildPolicy(
     : resolvePath(parentDirectory ?? parent.workspaceRoot, request.cwd)
   const cwd = await canonicalDirectory(requested)
 
-  // Reserve the parent workspace before a child exists. Older hosts inherit
-  // this fence; newer hosts may narrow it through workingDirectory, so the
-  // creation hook re-resolves and leases the child's actual native root.
-  // A read child may still be pointed anywhere.
+  // Bound the requested directory by the root this child's session can actually
+  // write. A read child may still be pointed anywhere.
   const grantedRoot = access === 'write' ? await canonicalDirectory(parent.workspaceRoot) : undefined
   if (access === 'write' && grantedRoot !== undefined && !scopeContains(grantedRoot, cwd)) {
     throw new NexusError(
@@ -332,8 +318,6 @@ export async function admitChildPolicy(
     )
   }
 
-  const lease =
-    grantedRoot === undefined ? undefined : await coordinator.acquire(owner.agent, request.childId, grantedRoot)
   const policy: ChildPolicy = Object.freeze({
     childId: request.childId,
     parentSessionId: owner.sessionId,
@@ -341,19 +325,12 @@ export async function admitChildPolicy(
     access,
     maxDepth: request.maxDepth,
   })
-  try {
-    await store.putChildPolicy(policy)
-  } catch (error) {
-    lease?.release()
-    throw error
-  }
+  await store.putChildPolicy(policy)
 
   return {
     policy,
-    lease,
     async releaseUnstarted() {
       await store.deleteChildPolicy(policy.childId)
-      lease?.release()
     },
   }
 }
@@ -364,17 +341,13 @@ export async function admitChildPolicy(
  * `agent/created` runs (serially, awaited by the loop) before the child's first
  * request, after the native delegation policy seed, so the narrower mode wins.
  * `agent/pre-step` covers every later step of a resident child, which is woken
- * without a second creation edge. A write child must own its ACTUAL granted
- * workspace root again on resume — re-derived from the native policy for the
- * resumed session, never from the smaller requested directory — because a
- * resume must not restore a narrower lease than the fence it runs under.
- *
- * A write child whose scope is still `unconfirmed` is refused here: this edge
- * only fires for a new residency, and a pinned scope's earlier writer may still
- * be alive, so the new residency is not authorized over it.
+ * without a second creation edge. A write child must still sit inside the
+ * workspace root its session can write — re-derived from the native policy for
+ * the resumed session, never from the smaller requested directory — because the
+ * host fences writes by the session's root, not by the requested subdirectory.
+ * Admission itself reserves no tree: concurrency belongs to the host.
  * @param ctx - registration scope.
  * @param store - durable store holding child policies.
- * @param coordinator - shared write coordinator.
  * @param settings - current runtime settings, read on every edge so a tightened
  *   ceiling applies to resident children too.
  * @returns an idempotent disposer that removes both hooks.
@@ -382,7 +355,6 @@ export async function admitChildPolicy(
 export function registerChildPolicy(
   ctx: Context,
   store: NexusStore,
-  coordinator: WriteCoordinator,
   settings: () => RuntimeSettings,
 ): () => void {
   const onCreated = ctx.on('agent/created', async ({ agent }) => {
@@ -390,13 +362,6 @@ export function registerChildPolicy(
     if (policy === undefined) return
     narrowToPolicy(ctx, policy, agent, settings())
     if (policy.access !== 'write') return
-    const reserved = coordinator.scopeOf(agent.id)
-    if (reserved?.state === 'unconfirmed') {
-      throw new NexusError(
-        'WRITE_SCOPE_BUSY',
-        `child "${agent.id}" cannot start a new writing residency: an earlier start's cleanup is unconfirmed and the write scope "${reserved.root}" is still held for it, so that tree already has a possible writer and a second one is refused until the deployment scope is restarted`,
-      )
-    }
     const service = requirePolicy(ctx, `child "${policy.childId}"`)
     const root = await grantedWorkspaceRoot(service, agent.session)
     if (!scopeContains(root, policy.cwd)) {
@@ -405,8 +370,6 @@ export function registerChildPolicy(
         `child "${agent.id}" was admitted in "${policy.cwd}", which is outside the workspace its session can now write (${root}); refusing to resume an unenforceable write scope`,
       )
     }
-    const parent = ctx.get('agents')?.get(SessionId(policy.parentSessionId))
-    await coordinator.acquire(parent ?? agent, agent.id, root)
   })
   const onStep = ctx.on('agent/pre-step', async ({ agent }, next) => {
     const policy = await policyOf(store, agent)

@@ -210,7 +210,7 @@ describe('lifecycle and cleanup', () => {
       // A clean drain: no owned resource stayed unconfirmed.
       await harness.stopNexus()
       const status = await runtime.dispose()
-      expect(status).toMatchObject({ released: true, unconfirmedResources: [], retainedScopes: [], failures: [] })
+      expect(status).toMatchObject({ released: true, unconfirmedResources: [], failures: [] })
       expect(hostToolNames(harness)).toEqual(baseline)
     } finally {
       await harness.dispose()

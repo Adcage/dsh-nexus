@@ -38,7 +38,6 @@ import {
 import { NexusError } from '../runtime/errors.ts'
 import { requireOwner, type CallOwner } from '../runtime/owner.ts'
 import type { NexusStore } from '../storage/store.ts'
-import type { WriteCoordinator } from './coordination.ts'
 import {
   assertBatchSize,
   createChildRuntime,
@@ -157,8 +156,6 @@ interface AgentValue {
   readonly messageId?: string
   readonly accepted?: boolean
   readonly released?: boolean
-  /** Root a child still holds after a stop whose release could not be confirmed. */
-  readonly scopeRetained?: string
   readonly batchMode?: BatchMode
   readonly items?: readonly BatchItem[]
 }
@@ -240,7 +237,6 @@ const AGENT_OUTPUT_SCHEMA = objectNode({
   messageId: { type: 'string' },
   accepted: { type: 'boolean' },
   released: { type: 'boolean' },
-  scopeRetained: { type: 'string' },
   batchMode: { type: 'string', enum: ['parallel', 'sequence'] },
   items: { type: 'array', items: ITEM_SCHEMA },
 })
@@ -253,21 +249,18 @@ type CanonicalAgentValue = InferValue<typeof AGENT_OUTPUT_SCHEMA>
  *
  * `ctx.subagents`, `ctx.agents`, `ctx.sessions`, `ctx.tools` and `ctx.sandboxPolicy`
  * must be mounted in this scope, the caller supplies the opened store, and the
- * shared coordinator is created once by the top-level runtime — this factory
- * never creates a coordinator of its own.
+ * shared store and settings reader — this factory never owns either.
  * @param ctx - registration scope providing the native services.
  * @param store - durable store that keeps child policies.
  * @param settings - current runtime settings, read once per call.
- * @param coordinator - the deployment's single write coordinator.
  * @returns the registry-ready tool definition.
  */
 export function createAgentTool(
   ctx: Context,
   store: NexusStore,
   settings: () => RuntimeSettings,
-  coordinator: WriteCoordinator,
 ): ToolDefinition {
-  const runtime = createChildRuntime(ctx, { store, coordinator, settings })
+  const runtime = createChildRuntime(ctx, { store, settings })
 
   return defineTool({
     name: 'agent',
@@ -275,7 +268,7 @@ export function createAgentTool(
       'Delegate work to internal child agents and control them. Actions: start (run one child), list (this session\'s direct children), status (one child), read (a bounded page of a child\'s events by zero-based event position), message (steer or continue a live child), interrupt (ask a child to stop; acknowledgement only), stop (stop one child and await the native release), continue (reuse the same child conversation), batch (up to ' +
       `${AGENT_BATCH_MAX_TASKS} starts; "batchMode":"sequence" runs them one at a time, "parallel" is the default). ` +
       'The runtime automatically notifies and wakes this session with the child\'s result when it finishes. Continue independent work while children run; if only their results remain to be awaited, end your turn without claiming the task is complete. Do not sleep or repeatedly call list/status/read to poll for completion. ' +
-      'Children run through the native in-process subagent service: context "spawn" gives an independent child, "fork" seeds it with this conversation\'s completed turns. A child never receives wider filesystem access than this session: read children are read-only, and the deployment\'s child-access setting may cap a writer below this session\'s own mode (a parent that is itself read-only cannot delegate write access at all). A write child holds an exclusive scope over its granted workspace root (not over its subdirectory), so this session can have one writer child at a time. A child runs on this session\'s model route unless a provider and/or model is named. Stopping and finishing are different: a stop is only confirmed by the native release this tool waits for.',
+      'Children run through the native in-process subagent service: context "spawn" gives an independent child, "fork" seeds it with this conversation\'s completed turns. A child never receives wider filesystem access than this session: read children are read-only, and the deployment\'s child-access setting may cap a writer below this session\'s own mode (a parent that is itself read-only cannot delegate write access at all). Several children may run at once and more than one may write, bounded by the host\'s subagent concurrency limit; the sandbox still fences what each one can write, so split overlapping edits into separate tasks or worktrees. A child runs on this session\'s model route unless a provider and/or model is named. Stopping and finishing are different: a stop is only confirmed by the native release this tool waits for.',
     parameters: {
       action: {
         type: 'string',
@@ -309,7 +302,7 @@ export function createAgentTool(
       cwd: {
         type: 'string',
         description:
-          'start only: the child\'s working directory, absolute or relative to this session. It must stay inside this session\'s granted workspace; a write child\'s exclusive scope is that whole workspace root, so two writers of one session cannot run in parallel even in different subdirectories.',
+          'start only: the child\'s working directory, absolute or relative to this session. It must stay inside this session\'s granted workspace; the sandbox fences the whole workspace root, not just that subdirectory.',
       },
       access: {
         type: 'string',
@@ -744,7 +737,7 @@ function renderAgentValue(value: AgentValue): string {
       return `interrupt requested for child ${value.childId}; the signal was issued, which is not proof that it stopped`
     case 'stop':
       return value.released === false
-        ? `child ${value.childId}: the native runtime released nothing for it, and the write scope "${value.scopeRetained ?? ''}" is still held because an earlier start's cleanup is unconfirmed — it is NOT cleaned up`
+        ? `child ${value.childId} is still resident: the native release did not remove it, so it is NOT stopped`
         : `child ${value.childId} released by the native runtime`
     case 'batch': {
       const items = value.items ?? []
@@ -785,7 +778,6 @@ function presentationOf(value: AgentValue): { readonly [key: string]: string | n
   if (value.messageId !== undefined) meta['messageId'] = value.messageId
   if (value.accepted !== undefined) meta['accepted'] = value.accepted
   if (value.released !== undefined) meta['released'] = value.released
-  if (value.scopeRetained !== undefined) meta['scopeRetained'] = value.scopeRetained
   if (value.batchMode !== undefined) meta['batchMode'] = value.batchMode
   if (value.items !== undefined) {
     meta['itemCount'] = value.items.length

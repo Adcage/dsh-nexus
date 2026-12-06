@@ -25,7 +25,7 @@
  * similar capability. That co-existence is reported honestly in the tests and
  * the task report, never resolved by guessing ownership.
  *
- * It owns no state: the store, settings, coordinator, prompt-session owner and
+ * It owns no state: the store, settings, prompt-session owner and
  * saved-result repository belong to the host row's {@link NexusRuntime}, which
  * this row only injects. A second generation therefore joins the same state
  * instead of opening a second store, and unloading a generation never disposes
@@ -199,7 +199,7 @@ export function apply(ctx: Context, config: NexusRowConfig): void {
     ...createFsTools(ctx, settings),
     shell.tool,
     createWebTool(ctx, runtime.store, settings, runtime.webResults),
-    createAgentTool(ctx, runtime.store, settings, runtime.coordinator),
+    createAgentTool(ctx, runtime.store, settings),
   ]
   // Read per call: a settings save is effective for the next call and for the
   // next request's schema, without rebuilding this generation.
@@ -278,12 +278,12 @@ export function apply(ctx: Context, config: NexusRowConfig): void {
   }), 'dsh-nexus tool restrictions')
 
   const promptSections = registerPromptSections(ctx, runtime.prompts)
-  // Delegation policy: the narrow access mode and the write scope of a Nexus
-  // child are enforced on the child's own creation edge, which the loop runs
-  // before that child's first request. Registered per generation because the
-  // hooks are scope-filtered; the store, the coordinator and the settings
-  // reader they use are the runtime's single instances.
-  const childPolicy = registerChildPolicy(ctx, runtime.store, runtime.coordinator, settings)
+  // Delegation policy: the narrow access mode, and the bound on where a writer
+  // child may run, are enforced on the child's own creation edge, which the loop
+  // runs before that child's first request. Registered per generation because the
+  // hooks are scope-filtered; the store and the settings reader they use are the
+  // runtime's single instances. Concurrency stays the host's decision.
+  const childPolicy = registerChildPolicy(ctx, runtime.store, settings)
 
   const detachShell = runtime.attach('shell', (): Promise<NexusCleanupReport> => shell.dispose())
   const detachFacts = runtime.trackManagedResources(shell.facts())

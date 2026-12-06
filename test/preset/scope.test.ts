@@ -154,7 +154,7 @@ describe('nexus preset scope', () => {
     }
   }, 90_000)
 
-  it('enforces the child write scope on the child creation edge', async () => {
+  it('applies the child write policy on the child creation edge', async () => {
     const harness = await mountPresetHarness({})
     try {
       const runtime = await harness.startNexus()
@@ -167,11 +167,12 @@ describe('nexus preset scope', () => {
       )
       expect(result.isError, JSON.stringify(result)).toBe(false)
       const childId = (result.value as { childId: string }).childId
-      // The delegation policy hook the preset registers admitted the write scope
-      // for that exact child on its creation edge, against the runtime's one
-      // coordinator (a second coordinator or a missing hook would leave it
-      // unheld).
-      expect(runtime.coordinator.scopeOf(childId as never)).toMatchObject({ state: 'held' })
+      const writer = harness.ctx.agents.get(childId as never)
+      expect(writer).toBeDefined()
+      // The preset's creation hook narrowed that exact child to the sandbox mode
+      // its durable policy grants, and no workspace was reserved by Nexus.
+      expect(harness.ctx.sandboxPolicy.resolve({ session: writer?.session as never }).mode).toBe('workspace-write')
+      expect(await runtime.store.listWriteScopes()).toEqual([])
 
       // And the declared READ ceiling is really applied to a read child: the
       // deployment mode is workspace-write, so an unchanged child would prove the

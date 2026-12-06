@@ -22,7 +22,6 @@ import type { ToolExecutionResult } from '@deepseek-ai/dsh-tools'
 import type { RuntimeSettings } from '../../src/protocol.ts'
 import { DEFAULT_SETTINGS } from '../../src/runtime/defaults.ts'
 import { createAgentTool } from '../../src/agent/tool.ts'
-import { canonicalDirectory, createWriteCoordinator, type WriteCoordinator } from '../../src/agent/coordination.ts'
 import { registerChildPolicy } from '../../src/agent/policy.ts'
 import type { NexusStore } from '../../src/storage/store.ts'
 import { mountModelRoute, mountNexusStoreFixture, type NexusStoreFixture } from '../support/fixtures.ts'
@@ -35,7 +34,6 @@ interface OpenCase {
   readonly harness: SubagentHarness
   readonly store: NexusStoreFixture
   readonly openStore: NexusStore
-  readonly coordinator: WriteCoordinator
   readonly disposePolicy: () => void
   readonly parent: Agent
   readonly settings: RuntimeSettings
@@ -65,16 +63,14 @@ async function openCase(
   const harness = await mountSubagentHarness({ hold: options.hold ?? false, ...(options.answer === undefined ? {} : { answer: options.answer }) })
   const store = await mountNexusStoreFixture()
   const openStore = await store.open()
-  const coordinator = createWriteCoordinator(harness.ctx)
   const settings = options.settings?.(DEFAULT_SETTINGS) ?? DEFAULT_SETTINGS
-  const disposePolicy = registerChildPolicy(harness.ctx, openStore, coordinator, () => settings)
-  harness.register(createAgentTool(harness.ctx, openStore, () => settings, coordinator))
+  const disposePolicy = registerChildPolicy(harness.ctx, openStore, () => settings)
+  harness.register(createAgentTool(harness.ctx, openStore, () => settings))
   const parent = await harness.createParent('primary')
   const entry: OpenCase = {
     harness,
     store,
     openStore,
-    coordinator,
     disposePolicy,
     parent,
     settings,
@@ -200,15 +196,13 @@ describe('start and inspect children', () => {
     const harness = await mountSubagentHarness({ providers: ['spawn'] })
     const store = await mountNexusStoreFixture()
     const openStore = await store.open()
-    const coordinator = createWriteCoordinator(harness.ctx)
-    const disposePolicy = registerChildPolicy(harness.ctx, openStore, coordinator, () => DEFAULT_SETTINGS)
-    harness.register(createAgentTool(harness.ctx, openStore, () => DEFAULT_SETTINGS, coordinator))
+    const disposePolicy = registerChildPolicy(harness.ctx, openStore, () => DEFAULT_SETTINGS)
+    harness.register(createAgentTool(harness.ctx, openStore, () => DEFAULT_SETTINGS))
     const parent = await harness.createParent('only-spawn')
     open.push({
       harness,
       store,
       openStore,
-      coordinator,
       disposePolicy,
       parent,
       settings: DEFAULT_SETTINGS,
@@ -430,28 +424,16 @@ describe('failed native start cleanup authority', () => {
     // Nothing is published, and that is NOT accepted as proof.
     expect(harness.ctx.agents.get(reserved)).toBeUndefined()
     expect(harness.ctx.sessions.get(reserved)).toBeUndefined()
-    // The recovery/narrowing authority and the write scope stay held.
+    // The recovery/narrowing authority stays: the record names the child's
+    // access and directory so the id stays informed and stop-able.
     expect(await openStore.getChildPolicy(reserved)).toMatchObject({ access: 'write' })
-    await expect(
-      testCase.coordinator.acquire(testCase.parent, SessionId('writer-after-uncertain'), harness.workspace),
-    ).rejects.toMatchObject({ code: 'WRITE_SCOPE_BUSY' })
 
-    // A new residency of that same child id being disposed is NOT a cleanup
-    // fact for the uncertain token, so it must not unlock the scope either.
-    harness.ctx.emit('agent/disposed', { agent: { id: reserved } as Agent })
-    await expect(
-      testCase.coordinator.acquire(testCase.parent, SessionId('writer-after-disposal'), harness.workspace),
-    ).rejects.toMatchObject({ code: 'WRITE_SCOPE_BUSY' })
-
-    // The retained child id stays controllable, and the SDK limit is explicit:
-    // `stop` is an accepted native no-op for an activation that is not resident,
-    // so it does NOT clear the retained scope and must not pretend to.
-    const stop = valueOf(await testCase.call({ action: 'stop', childId: reserved }))
-    expect(stop).toMatchObject({ action: 'stop', childId: reserved, released: false })
-    expect(stop.scopeRetained).toBe(await canonicalDirectory(harness.workspace))
-    await expect(
-      testCase.coordinator.acquire(testCase.parent, SessionId('writer-after-stop'), harness.workspace),
-    ).rejects.toMatchObject({ code: 'WRITE_SCOPE_BUSY' })
+    // Nothing is locked: no workspace reservation exists, so the next writer of
+    // the very same tree is admitted and the retained id starts again on its own
+    // merits. A failed start must never block other sessions either.
+    const later = await testCase.call({ action: 'start', task: 'write it again', access: 'write', cwd: scope })
+    expect(later.isError, JSON.stringify(later.error)).toBe(false)
+    harness.releaseAll()
   })
 })
 

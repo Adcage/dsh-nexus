@@ -29,7 +29,7 @@ import {
   type ChildAccess,
   type ChildAccessCeiling,
 } from '../../src/agent/policy.ts'
-import { canonicalDirectory, createWriteCoordinator, directoryKey, type WriteCoordinator } from '../../src/agent/coordination.ts'
+import { canonicalDirectory, directoryKey } from '../../src/agent/coordination.ts'
 import { createFsTools } from '../../src/fs/read.ts'
 import { createShellTool } from '../../src/shell/tool.ts'
 import type { ShellExecutionConfig } from '../../src/shell/engines.ts'
@@ -55,7 +55,6 @@ interface OpenCase {
   readonly harness: SubagentHarness
   readonly store: NexusStoreFixture
   readonly openStore: NexusStore
-  readonly coordinator: WriteCoordinator
   readonly disposePolicy: () => void
   readonly parent: Agent
   /** Settings the enforcement hooks read, so a case can change them mid-run. */
@@ -95,12 +94,11 @@ async function openCase(
   const harness = await mountSubagentHarness({ mode: options.mode ?? 'workspace-write', hold: options.hold ?? false })
   const store = await mountNexusStoreFixture()
   const openStore = await store.open()
-  const coordinator = createWriteCoordinator(harness.ctx)
   const settings = options.settings ?? ((): RuntimeSettings => settingsWith(options.childAccess ?? 'inherit'))
-  const disposePolicy = registerChildPolicy(harness.ctx, openStore, coordinator, settings)
+  const disposePolicy = registerChildPolicy(harness.ctx, openStore, settings)
   const parent = await harness.createParent('policy-parent')
   for (const tool of createFsTools(harness.ctx, settings)) harness.ctx.tools.register(tool)
-  const entry: OpenCase = { harness, store, openStore, coordinator, disposePolicy, parent, settings }
+  const entry: OpenCase = { harness, store, openStore, disposePolicy, parent, settings }
   open.push(entry)
   return entry
 }
@@ -129,11 +127,10 @@ async function startChild(
   cwd: string,
   extra: { maxDepth?: number } = {},
 ): Promise<StartedChild> {
-  const { harness, openStore, coordinator, parent } = testCase
+  const { harness, openStore, parent } = testCase
   const admission = await admitChildPolicy(
     harness.ctx,
     openStore,
-    coordinator,
     { agent: parent, sessionId: parent.id, signal: new AbortController().signal },
     {
       childId: SessionId(childId),
@@ -164,19 +161,18 @@ async function startChild(
 }
 
 /**
- * Assert the native boundary and the lease agree, without forcing a host to
- * grant more access. 0.2.1/0.2.2 use the inherited header workspace; 0.2.3 uses
- * the child's working directory. Both must stay inside the parent workspace.
- * @returns the canonical scope actually enforced for this residency.
+ * Assert the native boundary of one writer, without forcing a host to grant more
+ * access. 0.2.1/0.2.2 use the inherited header workspace; 0.2.3 uses the child's
+ * working directory. Both must stay inside the parent workspace.
+ * @returns the canonical workspace root the native fence resolves.
  */
 async function expectWriterScope(testCase: OpenCase, started: StartedChild): Promise<string> {
-  const { harness, coordinator } = testCase
+  const { harness } = testCase
   const root = await canonicalDirectory(harness.ctx.sandboxPolicy.resolve({ session: started.child.session }).workspaceRoot)
   expect([
     directoryKey(await canonicalDirectory(harness.workspace)),
     directoryKey(await canonicalDirectory(started.cwd)),
   ]).toContain(directoryKey(root))
-  expect(coordinator.scopeOf(started.childId)).toEqual({ root, state: 'held' })
   return root
 }
 
@@ -197,26 +193,6 @@ function requestPolicy(testCase: OpenCase, childId: string, index: number): stri
   if (request === undefined) return undefined
   // Earlier snapshots remain in model history; only the last one is current.
   return [...JSON.stringify(request.options.messages).matchAll(/Current DSH file policy: [a-z-]+/g)].at(-1)?.[0]
-}
-
-/**
- * The error in one rejection's cause chain that carries a given code.
- *
- * The native continuation path wraps a refused creation in its own
- * `NOT_RESUMABLE` error, so a case reads the whole chain instead of assuming
- * the outermost error is the Nexus refusal.
- * @param error - rejection value.
- * @param code - error code the caller expects somewhere in the chain.
- * @returns that error, or undefined when no link carries the code.
- */
-function errorWithCode(error: unknown, code: string): (Error & { readonly code: string }) | undefined {
-  let current: unknown = error
-  for (let depth = 0; current instanceof Error && depth < 8; depth += 1) {
-    const candidate = current as Error & { readonly code?: unknown; readonly cause?: unknown }
-    if (candidate.code === code) return candidate as Error & { readonly code: string }
-    current = candidate.cause
-  }
-  return undefined
 }
 
 describe('child policy admission', () => {
@@ -315,7 +291,6 @@ describe('child policy admission', () => {
       admitChildPolicy(
         harness.ctx,
         openStore,
-        testCase.coordinator,
         { agent: parent, sessionId: parent.id, signal: new AbortController().signal },
         { childId: SessionId('escape-child'), cwd: outside, access: 'write', maxDepth: 2, accessCeiling: 'inherit' },
       ),
@@ -338,7 +313,6 @@ describe('child policy admission', () => {
       admitChildPolicy(
         harness.ctx,
         openStore,
-        testCase.coordinator,
         { agent: parent, sessionId: parent.id, signal: new AbortController().signal },
         { childId: SessionId('alias-child'), cwd: alias, access: 'write', maxDepth: 2, accessCeiling: 'inherit' },
       ),
@@ -353,7 +327,6 @@ describe('child policy admission', () => {
       admitChildPolicy(
         harness.ctx,
         openStore,
-        testCase.coordinator,
         { agent: parent, sessionId: parent.id, signal: new AbortController().signal },
         { childId: SessionId('expanding-child'), cwd: harness.workspace, access: 'write', maxDepth: 2, accessCeiling: 'inherit' },
       ),
@@ -367,7 +340,6 @@ describe('child policy admission', () => {
     const openStore = await store.open()
     open.push({ harness, store, openStore })
     const parent = await harness.createParent('no-policy-parent')
-    const coordinator = createWriteCoordinator(harness.ctx)
 
     // A composition without the shared policy service cannot prove a read-only
     // child, so admission refuses instead of trusting its own record.
@@ -376,7 +348,6 @@ describe('child policy admission', () => {
       admitChildPolicy(
         harness.ctx,
         openStore,
-        coordinator,
         { agent: parent, sessionId: parent.id, signal: new AbortController().signal },
         {
           childId: SessionId('no-policy-child'),
@@ -390,7 +361,7 @@ describe('child policy admission', () => {
     expect(await openStore.getChildPolicy('no-policy-child')).toBeUndefined()
   })
 
-  it('gives the reservation back when the native start fails', async () => {
+  it('forgets an admission that was never started, without locking anything', async () => {
     const testCase = await openCase()
     const { harness, openStore, parent } = testCase
     const scope = join(harness.workspace, 'failed-scope')
@@ -398,7 +369,6 @@ describe('child policy admission', () => {
     const admission = await admitChildPolicy(
       harness.ctx,
       openStore,
-      testCase.coordinator,
       { agent: parent, sessionId: parent.id, signal: new AbortController().signal },
       { childId: SessionId('unstarted-child'), cwd: scope, access: 'write', maxDepth: 2, accessCeiling: 'inherit' },
     )
@@ -407,9 +377,15 @@ describe('child policy admission', () => {
     await admission.releaseUnstarted()
 
     expect(await openStore.getChildPolicy('unstarted-child')).toBeUndefined()
-    // The tree is free again for the next writer.
-    const retry = await testCase.coordinator.acquire(parent, SessionId('retry-child'), scope)
-    retry.release()
+    // Nothing was reserved, so a later writer of that tree is admitted normally.
+    const later = await admitChildPolicy(
+      harness.ctx,
+      openStore,
+      { agent: parent, sessionId: parent.id, signal: new AbortController().signal },
+      { childId: SessionId('retry-child'), cwd: scope, access: 'write', maxDepth: 2, accessCeiling: 'inherit' },
+    )
+    expect(later.policy.access).toBe('write')
+    await later.releaseUnstarted()
   })
 })
 
@@ -452,9 +428,9 @@ describe('configurable child sandbox ceiling', () => {
     expect(effectiveMode(testCase, reader.child)).toBe('read-only')
   })
 
-  it('caps even a write child under the read-only setting and takes no write lease', async () => {
+  it('caps even a write child under the read-only setting and records the real grant', async () => {
     const testCase = await openCase({ childAccess: 'read-only' })
-    const { harness, openStore, coordinator } = testCase
+    const { harness, openStore } = testCase
     const scope = join(harness.workspace, 'capped-scope')
     await mkdir(scope, { recursive: true })
 
@@ -464,7 +440,6 @@ describe('configurable child sandbox ceiling', () => {
     // The requested access is recorded as what was actually granted, so the
     // durable record and the tool result never claim write authority.
     expect(await openStore.getChildPolicy('capped-writer')).toMatchObject({ access: 'read' })
-    expect(coordinator.scopeOf(SessionId('capped-writer'))).toBeUndefined()
   })
 })
 
@@ -566,7 +541,7 @@ describe('policy revalidation beyond creation', () => {
     expect(harness.heldSessions()).toContain(testCase.parent.id)
   })
 
-  it('re-acquires the write scope when a writer is cold-resumed', async () => {
+  it('admits a cold-resumed writer while another writer of the same tree runs', async () => {
     const testCase = await openCase({ hold: true })
     const { harness } = testCase
     const scope = join(harness.workspace, 'writer-scope')
@@ -577,9 +552,10 @@ describe('policy revalidation beyond creation', () => {
     await started.child.whenIdle()
     await started.activation.dispose()
 
-    // The retired writer gave its scope back only after the confirmed release.
-    const during = await testCase.coordinator.acquire(testCase.parent, SessionId('other-writer'), scope)
-    during.release()
+    // Another writer of the same tree is admitted: concurrency is the host's
+    // decision, not a Nexus reservation.
+    const parallel = await startChild(testCase, 'other-writer', 'write', scope)
+    await waitFor(() => harness.requestsOf('other-writer').length === 1, 'the parallel writer request')
 
     await harness.ctx.subagents.sendMessage(testCase.parent, started.childId, [{ type: 'text', text: 'resume' }], {
       signal: new AbortController().signal,
@@ -588,63 +564,36 @@ describe('policy revalidation beyond creation', () => {
     if (resumed === undefined) throw new Error('the cold resume did not publish a child')
     await waitFor(() => harness.requestsOf('write-child').length >= 2, 'the resumed child request')
 
-    // The resumed writer owns the tree again, so a new writer is refused while
-    // it is resident.
-    await expect(
-      testCase.coordinator.acquire(testCase.parent, SessionId('third-writer'), scope),
-    ).rejects.toMatchObject({ code: 'WRITE_SCOPE_BUSY' })
+    // Both writers of one tree are live at once, each under its own sandbox mode.
     expect(effectiveMode(testCase, resumed)).toBe('workspace-write')
+    expect(effectiveMode(testCase, parallel.child)).toBe('workspace-write')
     harness.releaseFor('write-child')
+    harness.releaseFor('other-writer')
   })
 
-  it('refuses a new writing residency while the earlier start cleanup is unconfirmed', async () => {
+  it('keeps a second writer of one tree admitted while the first is still resident', async () => {
     const testCase = await openCase({ hold: true })
-    const { harness, coordinator } = testCase
-    const scope = join(harness.workspace, 'writer-scope')
+    const { harness } = testCase
+    const scope = join(harness.workspace, 'resident-tree')
     await mkdir(scope, { recursive: true })
-    const started = await startChild(testCase, 'pinned-writer', 'write', scope)
-    await waitFor(() => harness.requestsOf('pinned-writer').length === 1, 'the child request')
-    const root = await expectWriterScope(testCase, started)
+    const first = await startChild(testCase, 'first-writer', 'write', scope)
+    await waitFor(() => harness.requestsOf('first-writer').length === 1, 'the first child request')
+    const root = await expectWriterScope(testCase, first)
 
-    // Explicit fault setup, not a reproduction claim: a rejected start whose
-    // native rollback failed leaves exactly this state, and the public pin is
-    // how the host records it. The first residency is then retired normally.
-    coordinator.pin(started.childId)
-    harness.releaseFor('pinned-writer')
-    await started.child.whenIdle()
-    await started.activation.dispose()
-    expect(harness.ctx.agents.get(started.childId)).toBeUndefined()
-    // Retiring that residency is negative evidence only: the scope stays reserved.
-    expect(coordinator.scopeOf(started.childId)).toEqual({ root, state: 'unconfirmed' })
-
-    const failure = await harness.ctx.subagents
-      .sendMessage(testCase.parent, started.childId, [{ type: 'text', text: 'resume' }], {
-        signal: new AbortController().signal,
-      })
-      .then(
-        () => undefined,
-        (error: unknown) => error,
-      )
-
-    // The new residency is refused before it can issue a second child turn.
-    expect(failure).toBeInstanceOf(Error)
-    const refusal = errorWithCode(failure, 'WRITE_SCOPE_BUSY')
-    expect(refusal?.message).toContain('pinned-writer')
-    expect(refusal?.message).toContain(root)
-    expect(refusal?.message).toContain('unconfirmed')
-    expect(harness.requestsOf('pinned-writer')).toHaveLength(1)
-    expect(harness.ctx.agents.get(started.childId)).toBeUndefined()
-    // The refused residency's own disposal is not cleanup proof for the old
-    // writer, and another writer stays out of the tree.
-    expect(coordinator.scopeOf(started.childId)).toEqual({ root, state: 'unconfirmed' })
-    await expect(
-      coordinator.acquire(testCase.parent, SessionId('overlapping-writer'), harness.workspace),
-    ).rejects.toMatchObject({ code: 'WRITE_SCOPE_BUSY' })
+    // The earlier behaviour refused this: one granted workspace could only ever
+    // have one writer, in this session or any other. The host has no such rule.
+    const second = await startChild(testCase, 'second-writer', 'write', scope)
+    await waitFor(() => harness.requestsOf('second-writer').length === 1, 'the second child request')
+    expect(harness.ctx.agents.get(first.childId)).toBeDefined()
+    expect(harness.ctx.agents.get(second.childId)).toBeDefined()
+    expect(await expectWriterScope(testCase, second)).toBe(root)
+    harness.releaseFor('first-writer')
+    harness.releaseFor('second-writer')
   })
 })
 
-describe('the leased scope is the workspace a writer can actually write', () => {
-  it('refuses a second writer in a sibling subdirectory of one granted workspace', async () => {
+describe('the admitted directory stays inside the granted workspace', () => {
+  it('admits writers in two sibling subdirectories of one granted workspace', async () => {
     const testCase = await openCase()
     const { harness, openStore } = testCase
     const left = join(harness.workspace, 'left')
@@ -652,16 +601,16 @@ describe('the leased scope is the workspace a writer can actually write', () => 
     await mkdir(left, { recursive: true })
     await mkdir(right, { recursive: true })
 
-    // The native fence for both children is the whole granted workspace, so a
-    // writer in `right` could still mutate `left`: the two scopes overlap in
-    // fact even though the requested directories differ.
+    // Both children write under the same granted root, which is what the sandbox
+    // fences. Overlapping edits are a task-splitting concern, not an admission
+    // veto: the host admits both.
     const first = await startChild(testCase, 'writer-left', 'write', left)
+    const second = await startChild(testCase, 'writer-right', 'write', right)
     expect(first.cwd).toBeTruthy()
-    await expect(startChild(testCase, 'writer-right', 'write', right)).rejects.toMatchObject({
-      code: 'WRITE_SCOPE_BUSY',
-    })
-    expect(await openStore.getChildPolicy('writer-right')).toBeUndefined()
-    expect(harness.ctx.agents.get(SessionId('writer-right'))).toBeUndefined()
+    expect(second.cwd).toBeTruthy()
+    expect(await openStore.getChildPolicy('writer-right')).toMatchObject({ access: 'write' })
+    expect(harness.ctx.agents.get(SessionId('writer-right'))).toBeDefined()
+    harness.releaseAll()
   })
 
   it('still recommends the actually granted workspace as the child workspace root', async () => {
@@ -676,8 +625,6 @@ describe('the leased scope is the workspace a writer can actually write', () => 
     // never widen it merely to reproduce an older host's root.
     expect(directoryKey(started.cwd)).toBe(directoryKey(await canonicalDirectory(nested)))
     await expectWriterScope(testCase, started)
-    const lease = testCase.coordinator.acquire(testCase.parent, SessionId('other-writer'), harness.workspace)
-    await expect(lease).rejects.toMatchObject({ code: 'WRITE_SCOPE_BUSY' })
     harness.releaseFor('writer-nested')
   })
 
@@ -699,7 +646,6 @@ describe('the leased scope is the workspace a writer can actually write', () => 
     const admission = await admitChildPolicy(
       harness.ctx,
       openStore,
-      testCase.coordinator,
       { agent: other, sessionId: other.id, signal: new AbortController().signal },
       { childId: SessionId('writer-other'), cwd: otherRoot, access: 'write', maxDepth: 2, accessCeiling: 'inherit' },
     )
@@ -741,7 +687,7 @@ describe('the leased scope is the workspace a writer can actually write', () => 
 })
 
 describe('failed native start cleanup authority', () => {
-  it('releases the lease when persisting the record fails before any start', async () => {
+  it('records nothing when persisting the record itself fails before any start', async () => {
     const testCase = await openCase()
     const { harness, openStore } = testCase
     const scope = join(harness.workspace, 'persist-failure-scope')
@@ -752,22 +698,24 @@ describe('failed native start cleanup authority', () => {
       admitChildPolicy(
         harness.ctx,
         openStore,
-        testCase.coordinator,
         { agent: testCase.parent, sessionId: testCase.parent.id, signal: new AbortController().signal },
         { childId: SessionId('persist-failure-child'), cwd: scope, access: 'write', maxDepth: 2, accessCeiling: 'inherit' },
       ),
     ).rejects.toBeDefined()
-    // A reservation that never reached the store holds nothing: this is the
-    // genuinely safe pre-admission failure path.
+    // A record that never reached the store holds nothing, and no admission was
+    // published for it either.
     expect(await openStore.getChildPolicy('persist-failure-child')).toBeUndefined()
-    const next = await testCase.coordinator.acquire(testCase.parent, SessionId('writer-after-failure'), scope)
-    next.release()
+    const next = await admitChildPolicy(
+      harness.ctx,
+      openStore,
+      { agent: testCase.parent, sessionId: testCase.parent.id, signal: new AbortController().signal },
+      { childId: SessionId('writer-after-failure'), cwd: scope, access: 'write', maxDepth: 2, accessCeiling: 'inherit' },
+    )
+    expect(next.policy.access).toBe('write')
+    await next.releaseUnstarted()
   })
 
-  it('keeps the policy when a rejected start has no cleanup receipt', async () => {
-    // Covered through the tool in `internal.test.ts` ("keeps the record and the
-    // scope when a rejected start carries no cleanup receipt"); this case pins
-    // the other half: a live child is never treated as released either.
+  it('keeps a live writer admitted next to a second writer of the same tree', async () => {
     const testCase = await openCase({ hold: true })
     const { harness, openStore } = testCase
     const scope = join(harness.workspace, 'cleanup-scope')
@@ -777,9 +725,9 @@ describe('failed native start cleanup authority', () => {
 
     expect(harness.ctx.agents.get(started.childId)).toBeDefined()
     expect(await openStore.getChildPolicy('cleanup-child')).toMatchObject({ access: 'write' })
-    await expect(
-      testCase.coordinator.acquire(testCase.parent, SessionId('writer-while-live'), harness.workspace),
-    ).rejects.toMatchObject({ code: 'WRITE_SCOPE_BUSY' })
-    harness.releaseFor('cleanup-child')
+    // A live writer is not a reason to refuse another one: Nexus reserves no tree.
+    const parallel = await startChild(testCase, 'writer-while-live', 'write', scope)
+    expect(harness.ctx.agents.get(parallel.childId)).toBeDefined()
+    harness.releaseAll()
   })
 })

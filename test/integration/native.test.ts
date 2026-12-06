@@ -24,11 +24,11 @@ import { describe, expect, it } from 'vitest'
 import { Context } from '@deepseek-ai/cordis'
 import { ToolCallId, type ContentBlock, type GenerateOptions, type StreamChunk } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
-import { canonicalDirectory } from '../../src/agent/coordination.ts'
 import { createNexusPreset, NEXUS_PRESET_ID } from '../../src/preset/definition.ts'
+import { DEFAULT_SETTINGS } from '../../src/runtime/defaults.ts'
 import { openNexusRuntime, type NexusRuntime } from '../../src/runtime/service.ts'
 import { mountNexusStoreFixture, type NexusStoreFixture } from '../support/fixtures.ts'
-import { mountPresetHarness, PRESET_ROUTE } from '../support/preset-harness.ts'
+import { mountPresetHarness } from '../support/preset-harness.ts'
 
 /** The fixture skill the native provider discovers under the pinned agents home. */
 const SKILL_NAME = 'nexus-fixture-skill'
@@ -226,7 +226,7 @@ describe('native question and todo mechanisms', () => {
 })
 
 describe('generation retirement', () => {
-  it('retires a Nexus generation through the native registry and keeps the write authority', async () => {
+  it('retires a Nexus generation through the native registry and keeps the cleanup report', async () => {
     const harness = await mountPresetHarness({
       // The provider can settle the process but never proves the range empty.
       subprocessScript: () => ({ staysOpen: true, cleanupUnconfirmed: true }),
@@ -258,13 +258,12 @@ describe('generation retirement', () => {
       const run = await harness.call('shell', { mode: 'run', command: 'retired-build', background: true }, child!)
       expect(run.isError, JSON.stringify(run)).toBe(false)
       const resourceId = (run.value as { process: { resourceId: string } }).process.resourceId
-      const root = await canonicalDirectory(harness.workspace)
 
-      // Stopping the child is not a cleanup receipt: the range is unconfirmed.
+      // Stopping the child is not a cleanup receipt: the range stays unconfirmed.
       const stopped = await harness.call('agent', { action: 'stop', childId }, parent)
       expect(stopped.isError, JSON.stringify(stopped)).toBe(false)
-      expect(stopped.value).toMatchObject({ released: false, scopeRetained: root })
-      expect(runtime.coordinator.scopeOf(SessionId(childId))).toEqual({ root, state: 'unconfirmed' })
+      // `stop` reports the native release it observed, not the range.
+      expect(stopped.value).toMatchObject({ released: true })
 
       // Retire the generation the NATIVE way: dispose the bound Agent, then
       // unregister the definition so the registry collects the generation scope.
@@ -275,21 +274,19 @@ describe('generation retirement', () => {
       const status = await runtime.dispose()
       expect(status.released).toBe(false)
       expect(status.unconfirmedResources.join('\n')).toContain(resourceId)
-      // ...and the child's durable write authority is still retained. The
-      // runtime store closed with its runtime, so the durable record is read back
-      // through a fresh store handle over the same medium.
-      expect(status.retainedScopes.map((scope) => scope.childId)).toContain(SessionId(childId))
+      // ...and the child's durable policy survived the retirement, while no write
+      // scope record was ever written for it.
       const durable = await harness.fixture.open()
       try {
-        expect(await durable.listWriteScopes()).toContainEqual({ childId, root })
+        expect(await durable.listWriteScopes()).toEqual([])
         expect(await durable.getChildPolicy(childId)).toMatchObject({ childId, parentSessionId: 'retire-parent' })
       } finally {
         await durable.dispose()
       }
       expect(await harness.fixture.readMedium()).toContain(childId)
 
-      // A restart over the same medium: the retired generation is gone, yet the
-      // resolution refuses the tree. Absence is not a cleanup receipt.
+      // A restart over the same medium opens clean: no reservation was durable,
+      // so nothing is refused and no workspace stays claimed.
       //
       // The restart sub-composition is guarded from the moment it is created: a
       // mount or activation failure must not leak the context, the fixture store
@@ -309,19 +306,12 @@ describe('generation retirement', () => {
         await row
         const restartedRuntime = restarted
         if (restartedRuntime === undefined) throw new Error('the restart row did not open the runtime')
-        expect(restartedRuntime.coordinator.scopeOf(SessionId(childId))).toEqual({ root, state: 'unconfirmed' })
-        const rival = await harness.ctx.agents.create({
-          sessionId: SessionId('post-retirement-writer'),
-          meta: { cwd: harness.workspace },
-          agentOptions: { ...PRESET_ROUTE },
-        })
-        try {
-          await expect(restartedRuntime.coordinator.acquire(rival.agent, SessionId('post-retirement-writer'), root)).rejects.toMatchObject(
-            { code: 'WRITE_SCOPE_BUSY' },
-          )
-        } finally {
-          await rival.dispose()
-        }
+        // A restart over the same medium has nothing to refuse: no reservation
+        // was durable, so the store opens clean.
+        expect(await restartedRuntime.store.listWriteScopes()).toEqual([])
+        // Nothing is refused here: a workspace a retired generation once wrote is
+        // admitted by the host's own rules, with only the range report left behind.
+        expect(restartedRuntime.getSettings().value).toEqual(DEFAULT_SETTINGS)
       } finally {
         await restarted?.dispose()
         await restartedFixture?.dispose()

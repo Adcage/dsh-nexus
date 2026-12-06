@@ -58,7 +58,6 @@ import type { ChildPolicy, RuntimeSettings } from '../protocol.ts'
 import type { NexusStore } from '../storage/store.ts'
 import { countLiveChildren, listDirectChildren, releaseChild, startChild } from './host-compat.ts'
 import { admitChildPolicy, type ChildAccess } from './policy.ts'
-import type { WriteCoordinator } from './coordination.ts'
 import { takeUtf8Prefix } from '../shell/output.ts'
 
 /** How a child is created. */
@@ -197,13 +196,12 @@ export interface ChildRuntime {
   wait(owner: CallOwner, childId: SessionId, timeoutMs?: number): Promise<ChildWaitView>
   message(owner: CallOwner, childId: SessionId, text: string): Promise<{ readonly messageId: string }>
   interrupt(owner: CallOwner, childId: SessionId): Promise<{ readonly accepted: true }>
-  stop(owner: CallOwner, childId: SessionId): Promise<{ readonly released: boolean; readonly scopeRetained?: string }>
+  stop(owner: CallOwner, childId: SessionId): Promise<{ readonly released: boolean }>
 }
 
 /** Dependencies one runtime needs. */
 export interface ChildRuntimeOptions {
   readonly store: NexusStore
-  readonly coordinator: WriteCoordinator
   readonly settings: () => RuntimeSettings
 }
 
@@ -401,11 +399,11 @@ function lastTurnOf(events: readonly SessionEvent[]): ChildTurn | undefined {
 /**
  * Build the runtime one tool instance uses.
  * @param ctx - context carrying the native services.
- * @param options - durable store, coordinator and settings reader.
+ * @param options - durable store and settings reader.
  * @returns the child runtime.
  */
 export function createChildRuntime(ctx: Context, options: ChildRuntimeOptions): ChildRuntime {
-  const { store, coordinator, settings } = options
+  const { store, settings } = options
   let pendingStarts = 0
 
   /**
@@ -490,18 +488,15 @@ export function createChildRuntime(ctx: Context, options: ChildRuntimeOptions): 
   /**
    * Admit and natively start one child.
    *
-   * A rejected start KEEPS the reservation. The public SDK offers no positive
+   * A rejected start KEEPS the policy record. The public SDK offers no positive
    * cleanup receipt for a start that was attempted: the runtime swallows a
    * failed rollback and the agent factory detaches the session and agent before
    * it throws collected teardown failures, so "no live Agent, no live Session"
    * can be true while a published child is still running. Deleting the durable
-   * policy would drop the only narrowing/recovery authority for that id and
-   * releasing the lease would let a second writer into a tree a possibly live
-   * writer still mutates. The reservation is therefore retained, its scope is
-   * PINNED so no absence or owner-replacement heuristic can reclaim it, and the
-   * caller is told so explicitly with the child id and the actual scope. There is
-   * no public unlock for that pinned scope: an explicit release by its holder or
-   * a coordinator scope restart (a Task 9 lifetime concern) is the only end.
+   * policy would drop the only narrowing/recovery authority for that id, so it
+   * stays and the caller is told so explicitly with the child id. Nothing is
+   * reserved for that id: no workspace is locked, and starting that same id
+   * again, or another writer in the same tree, is admitted normally.
    * @param owner - exact caller.
    * @param childId - reserved child id.
    * @param provider - resolved in-process provider name.
@@ -520,7 +515,7 @@ export function createChildRuntime(ctx: Context, options: ChildRuntimeOptions): 
     maxDepth: number,
     route: ChildModelRoute,
   ): Promise<{ readonly access: ChildAccess; readonly cwd: string; readonly activation: SubagentActivation }> => {
-    const admitted = await admitChildPolicy(ctx, store, coordinator, owner, {
+    const admitted = await admitChildPolicy(ctx, store, owner, {
       childId,
       cwd: input.cwd ?? '.',
       access: input.access ?? 'read',
@@ -545,14 +540,11 @@ export function createChildRuntime(ctx: Context, options: ChildRuntimeOptions): 
       })
       return { access: admitted.policy.access, cwd: admitted.policy.cwd, activation }
     } catch (error) {
-      // No cleanup receipt: pin the scope so no absence or replacement heuristic
-      // can reclaim it, and keep the durable narrowing authority. The error
-      // carries the child id and the retained scope so the caller keeps control
-      // of that identity.
-      coordinator.pin(childId)
+      // No cleanup receipt: keep the durable narrowing authority, and say so.
+      // The id stays discoverable and stop-able; nothing else is affected.
       throw new NexusError(
         'RESOURCE_NOT_AVAILABLE',
-        `child "${childId}"${route.provider === undefined ? '' : ` on provider route "${route.provider}" (no fallback attempted)`} did not start and its cleanup is unconfirmed, so its policy record and write scope (${admitted.lease?.cwd ?? admitted.policy.cwd}) are retained for that child id; it stays discoverable and stop-able, and a second writer on that workspace root is refused until the native runtime releases it`,
+        `child "${childId}"${route.provider === undefined ? '' : ` on provider route "${route.provider}" (no fallback attempted)`} did not start and its cleanup is unconfirmed, so its policy record (${admitted.policy.cwd}) is retained for that child id; it stays discoverable and stop-able, and no workspace is locked by it`,
         { cause: error },
       )
     }
@@ -761,12 +753,11 @@ export function createChildRuntime(ctx: Context, options: ChildRuntimeOptions): 
         throw translateNative(error, `stopping child "${childId}"`)
       }
       activations.delete(childId)
-      // A confirmed native release is not proof that a retained reservation was
-      // cleaned up: report the scope still held by that child instead of
-      // claiming a release. A child with no activation in this process was
-      // never resident here, so nothing was waiting to be released either.
-      const scope = coordinator.scopeOf(childId)
-      return scope === undefined ? { released: true } : { released: false, scopeRetained: scope.root }
+      // Report only what the native runtime proves: the child is gone from this
+      // process's registry, or it is still resident. Neither answer claims that a
+      // shell range it started is empty — managed cleanup is reported separately
+      // by the runtime — and a retained reservation no longer exists to report.
+      return { released: ctx.get('agents')?.get(childId) === undefined }
     },
   }
 }

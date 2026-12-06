@@ -2,8 +2,8 @@
  * The Nexus runtime: the one host-owned instance of Nexus state.
  *
  * Everything Nexus keeps alive between requests is created here once and shared
- * by every consumer: the durable store, the committed settings record, the write
- * coordinator and the prompt sessions. The Nexus preset (and the console API)
+ * by every consumer: the durable store, the committed settings record and the
+ * prompt sessions. The Nexus preset (and the console API)
  * must obtain this instance instead of constructing their own, which is why it is
  * published as the Cordis service `nexusRuntime`.
  *
@@ -15,7 +15,7 @@
  *   fiber. Preset rows declare `inject: ['nexusRuntime']` and read
  *   `ctx.nexusRuntime`; calling the opener from a preset context joins the live
  *   instance, and calling it first would tie the runtime to the preset's lifetime.
- * - A preset generation must not construct a store, coordinator, prompt-session
+ * - A preset generation must not construct a store, prompt-session
  *   owner, web repository or shell controller of its own. It registers what it
  *   composes with {@link NexusRuntime.attach} and marks the exact Agents it
  *   composed with {@link NexusRuntime.markNexusAgent}.
@@ -32,11 +32,8 @@ import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { Config } from '../config.ts'
 import {
   combineManagedCleanup,
-  createStoreWriteScopeJournal,
-  createWriteCoordinator,
   type ManagedCleanupState,
   type ManagedResourceFacts,
-  type WriteCoordinator,
 } from '../agent/coordination.ts'
 import { createPromptSessions, type PromptSessions } from '../prompts/sessions.ts'
 import type { PromptLibrary, RuntimeSettings } from '../protocol.ts'
@@ -44,7 +41,6 @@ import { validatePromptLibrary } from '../prompts/validate.ts'
 import { NexusError } from './errors.ts'
 import type { ShellExecutionConfig } from '../shell/engines.ts'
 import { openNexusStore, type NexusStore, type Stored } from '../storage/store.ts'
-import type { WriteScopeEntry } from '../agent/coordination.ts'
 import { createWebResultRepository, type WebResultRepository } from '../web/results.ts'
 
 /** Stable Cordis service name hosting the one Nexus runtime of a deployment. */
@@ -97,12 +93,10 @@ export type NexusResourceDisposer = () => void | NexusCleanupReport | Promise<vo
 
 /** What a runtime teardown actually proved. */
 export interface NexusRuntimeStatus {
-  /** False while any owned resource, prompt write or write scope is unresolved. */
+  /** False while any owned resource or prompt write is unresolved. */
   readonly released: boolean
   /** Labels of attached resources that reported unconfirmed cleanup. */
   readonly unconfirmedResources: readonly string[]
-  /** Write scopes still retained after the drain; never force-unlocked. */
-  readonly retainedScopes: readonly WriteScopeEntry[]
   /** Durable or cleanup failures observed while draining, in occurrence order. */
   readonly failures: readonly string[]
 }
@@ -111,8 +105,6 @@ export interface NexusRuntimeStatus {
 export interface NexusRuntime {
   /** The one durable Nexus store. */
   readonly store: NexusStore
-  /** The one write coordinator shared by every Nexus child consumer. */
-  readonly coordinator: WriteCoordinator
   /** The one prompt-session owner shared by every Nexus preset generation. */
   readonly prompts: PromptSessions
   /**
@@ -195,10 +187,11 @@ export interface NexusRuntime {
   /**
    * Track the managed-resource facts of one generation's shell controllers.
    *
-   * Host-only: the runtime asks these facts when a bound child is disposed, so a
-   * pending or unconfirmed range keeps the child's write authority reserved. A
-   * detach stops the live queries; the generation publishes its final unresolved
-   * facts through {@link NexusRuntime.reportCleanup} before detaching.
+   * Host-only: the runtime answers these facts when one of its children is
+   * disposed, so a pending or unconfirmed range is reported instead of being
+   * treated as cleaned up. A detach stops the live queries; the generation
+   * publishes its final unresolved facts through
+   * {@link NexusRuntime.reportCleanup} before detaching.
    * @param facts - the generation's exact-Agent facts.
    * @returns a detach for exactly this registration.
    */
@@ -289,8 +282,7 @@ export async function openNexusRuntime(ctx: Context, config: Config): Promise<Ne
 /**
  * In-flight and live runtime per root context, so two rows cannot open two stores.
  *
- * This is an identity guard, not Nexus state: durable records live in the store
- * and the write-authority table lives in the coordinator.
+ * This is an identity guard, not Nexus state: durable records live in the store.
  */
 const runtimeOpens = new WeakMap<Context, Promise<NexusRuntime>>()
 
@@ -298,7 +290,6 @@ const runtimeOpens = new WeakMap<Context, Promise<NexusRuntime>>()
 interface RuntimeParts {
   readonly deployment: Config
   readonly store: NexusStore
-  readonly coordinator: WriteCoordinator
   readonly prompts: PromptSessions
   readonly webResults: WebResultRepository
   readonly initial: Stored<RuntimeSettings>
@@ -339,7 +330,6 @@ function describeFailure(error: unknown): string {
 /** One open runtime; constructed only by {@link createRuntime}. */
 class NexusRuntimeHandle implements NexusRuntime {
   readonly store: NexusStore
-  readonly coordinator: WriteCoordinator
   readonly prompts: PromptSessions
   readonly webResults: WebResultRepository
   private readonly deployment: Config
@@ -369,7 +359,6 @@ class NexusRuntimeHandle implements NexusRuntime {
    */
   constructor(parts: RuntimeParts) {
     this.store = parts.store
-    this.coordinator = parts.coordinator
     this.prompts = parts.prompts
     this.webResults = parts.webResults
     this.deployment = parts.deployment
@@ -462,7 +451,7 @@ class NexusRuntimeHandle implements NexusRuntime {
 
   /**
    * The cleanup fact for one exact Agent, as this runtime can prove it now.
-   * @param agent - the Agent a bound child's write authority belongs to.
+   * @param agent - the Agent whose managed ranges are asked about.
    * @returns a retained or tracked `unconfirmed` over `pending` over `clean`.
    */
   managedCleanupOf(agent: Agent): ManagedCleanupState {
@@ -501,15 +490,14 @@ class NexusRuntimeHandle implements NexusRuntime {
    *
    * The order is the contract: admissions close synchronously first, accepted work
    * is joined, and only then does the store close. A resource that reports
-   * unconfirmed cleanup or a write scope that stayed reserved keeps `released`
-   * false, and no failure is converted into success.
+   * unconfirmed cleanup keeps `released` false, and no failure is converted into
+   * success.
    * @returns what the teardown proved.
    */
   private async runDisposal(): Promise<NexusRuntimeStatus> {
     this.closing = true
     // Synchronously refuse every new admission before anything is joined, so no
     // accepted work can be refused later by the closing store.
-    this.coordinator.closeAdmissions()
     this.prompts.closeAdmissions()
     this.webResults.closeAdmissions()
     const failures: string[] = []
@@ -530,16 +518,10 @@ class NexusRuntimeHandle implements NexusRuntime {
       failures.push(`prompt writes: ${describeFailure(error)}`)
     }
     try {
-      await this.coordinator.dispose()
-    } catch (error) {
-      failures.push(`write authority: ${describeFailure(error)}`)
-    }
-    try {
       await this.webResults.drain()
     } catch (error) {
       failures.push(`saved web results: ${describeFailure(error)}`)
     }
-    const retainedScopes = this.coordinator.retainedScopes()
     this.members.clear()
     this.prompts.dispose()
     try {
@@ -553,11 +535,9 @@ class NexusRuntimeHandle implements NexusRuntime {
     return Object.freeze({
       released:
         unconfirmedResources.length === 0 &&
-        retainedScopes.length === 0 &&
         this.retainedAgents.size === 0 &&
         failures.length === 0,
       unconfirmedResources: Object.freeze(unconfirmedResources),
-      retainedScopes,
       failures: Object.freeze(failures),
     })
   }
@@ -587,7 +567,12 @@ class NexusRuntimeHandle implements NexusRuntime {
 }
 
 /**
- * Open the store, load durable write authority and build the one runtime handle.
+ * Open the store and build the one runtime handle.
+ *
+ * Opening also retires durable write-scope reservations left by builds that
+ * serialized child writers. Those rows are evidence of a rule the host never had,
+ * and keeping them would keep a workspace refused after the rule is gone, so
+ * they are deleted once instead of being loaded as authority.
  * @param host - the host row's context; it owns the store and the service.
  * @param config - deployment configuration for the row.
  * @param onClosed - called once the runtime closed, to forget its identity.
@@ -595,28 +580,18 @@ class NexusRuntimeHandle implements NexusRuntime {
  */
 async function createRuntime(host: Context, config: Config, onClosed: () => void): Promise<NexusRuntime> {
   const store = await openNexusStore(host, { disposeOnUnload: false })
-  // The coordinator asks the host's managed-resource facts; the handle answers
-  // once it is constructed, and no Agent can be disposed before this function
-  // returns.
-  let facts: ManagedResourceFacts = { cleanupOf: () => 'unconfirmed' }
-  const coordinator = createWriteCoordinator(host, createStoreWriteScopeJournal(store), {
-    cleanupOf: (agent) => facts.cleanupOf(agent),
-  })
+  // The handle answers the managed-resource facts once it is constructed, and no
+  // Agent can be disposed before this function returns.
   let detachService: (() => void) | undefined
   let handle: NexusRuntimeHandle
   const prompts = { value: undefined as PromptSessions | undefined }
   try {
-    // Every survivor of a previous process is unresolved: a restart is not a
-    // cleanup receipt, so its tree stays refused. All fallible reads finish
-    // before the listener-owning prompt sessions exist (failed open leaves no
-    // listener behind holding a closed store).
-    await coordinator.restore()
+    await retireLegacyWriteScopes(host, store)
     const initial = frozenRecord(await store.readSettings())
     prompts.value = createPromptSessions(host, store)
     handle = new NexusRuntimeHandle({
       deployment: deepFreeze({ ...config }),
       store,
-      coordinator,
       prompts: prompts.value,
       webResults: createWebResultRepository(store),
       initial,
@@ -625,10 +600,8 @@ async function createRuntime(host: Context, config: Config, onClosed: () => void
       },
       onClosed,
     })
-    facts = { cleanupOf: (agent) => handle.managedCleanupOf(agent) }
   } catch (error) {
     prompts.value?.dispose()
-    await coordinator.dispose().catch(() => undefined)
     await store.dispose().catch(() => undefined)
     throw error
   }
@@ -641,4 +614,37 @@ async function createRuntime(host: Context, config: Config, onClosed: () => void
     throw error
   }
   return handle
+}
+
+/**
+ * Delete write-scope rows left by a build that serialized child writers.
+ *
+ * The rows only ever described that removed rule, so they are retired once at
+ * open instead of being honored. A failure to read the table is not fatal — the
+ * table is legacy — but it is reported rather than hidden.
+ * @param host - context for the deployment log.
+ * @param store - the opened store.
+ */
+async function retireLegacyWriteScopes(host: Context, store: NexusStore): Promise<void> {
+  let legacy
+  try {
+    legacy = await store.listWriteScopes()
+  } catch (error) {
+    host.logger('dsh-nexus').warn(`could not read the legacy write-scope table: ${describeFailure(error)}`)
+    return
+  }
+  for (const record of legacy) {
+    try {
+      await store.deleteWriteScope(record.childId)
+    } catch (error) {
+      host.logger('dsh-nexus').warn(
+        `could not retire legacy write scope "${record.root}": ${describeFailure(error)}`,
+      )
+    }
+  }
+  if (legacy.length > 0) {
+    host.logger('dsh-nexus').info(
+      `retired ${legacy.length} write-scope reservation(s) from a build that serialized child writers; workspaces are admitted by the host's own concurrency and sandbox rules`,
+    )
+  }
 }

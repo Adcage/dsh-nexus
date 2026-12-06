@@ -6,7 +6,7 @@
  * It is the one owner of Nexus host state:
  *
  * - it opens (or joins) the single {@link NexusRuntime} — one durable store, one
- *   committed settings record, one write coordinator, one prompt-session owner
+ *   committed settings record, one prompt-session owner
  *   and one saved-result repository — and publishes it as `nexusRuntime`;
  * - it detects which native mechanism the host realm already supplies and
  *   registers the fixed Nexus preset definition under the id `nexus`.
