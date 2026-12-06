@@ -132,7 +132,10 @@ export const DEFAULT_SETTINGS: RuntimeSettings = Object.freeze({
     maxCharsPerPage: WEB_DEFAULT_CHARS_PER_PAGE,
   }),
   tools: DEFAULT_TOOL_SETTINGS,
-  toolDisplay: 'nexus' as const,
+  // The host's own tool cards are the product default: a deployment that never
+  // opens this setting keeps the console it already knows, and Nexus cards are
+  // an opt-in presentation rather than a silent takeover of every tool call.
+  toolDisplay: 'native' as const,
 })
 
 /** Prompt library served and stored before the user adds a module: nothing selected. */

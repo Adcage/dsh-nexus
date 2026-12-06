@@ -27,6 +27,7 @@ import en from '../../src/locale/en.json' with { type: 'json' }
 import zh from '../../src/locale/zh.json' with { type: 'json' }
 import { materializeClientBundle } from '../support/browser-loader.ts'
 import { clientFixture } from './fixture.ts'
+import { DEFAULT_SETTINGS } from '../../src/runtime/defaults.ts'
 import { mountConsole } from './render.ts'
 
 /** Wire names this plugin owns; every other name must keep its own view. */
@@ -56,9 +57,9 @@ afterEach(async () => { for (const view of mounted.splice(0)) await view.close()
 /**
  * Wait for the plugin's three cells.
  *
- * Registration now waits for the stored mode to become known. This spec has no
- * host, so the first settings read fails and the documented `nexus` fallback is
- * what registers the cards the render assertions below read.
+ * Registration waits for the stored mode to become known, and the product
+ * default is the host's own cards, so this spec stores `nexus` explicitly — the
+ * mode a user picks when they want these cards.
  * @param client - mounted plugin.
  */
 async function cellsReady(client: Mounted): Promise<void> {
@@ -69,9 +70,11 @@ async function cellsReady(client: Mounted): Promise<void> {
 }
 
 async function mountClient(): Promise<Mounted> {
-  // No host answers this spec: the failing read exercises the fallback that
-  // registers the cards, instead of leaving the render assertions with no view.
-  globalThis.fetch = (() => Promise.reject(new Error('no host in this spec'))) as typeof fetch
+  // Stored `nexus` mode, served from the fixture: the cards under test are an
+  // explicit presentation choice, not the product default.
+  const fixture = clientFixture()
+  fixture.settings = { value: { ...DEFAULT_SETTINGS, toolDisplay: 'nexus' }, hash: 'tool-views' }
+  globalThis.fetch = fixture.fetch as typeof fetch
   const ctx = new Context()
   const slots = nativeRegistry(ctx)
   // The locale service is a controlled external boundary; slot registration and

@@ -6,6 +6,8 @@ import type { SlotRegistry } from '@deepseek-ai/dsh-client-ui-renderer/client'
 import { describe, expect, it, vi } from 'vitest'
 import { apply, NS } from '../../src/client/index.tsx'
 import en from '../../src/locale/en.json' with { type: 'json' }
+import { DEFAULT_SETTINGS } from '../../src/runtime/defaults.ts'
+import { clientFixture } from './fixture.ts'
 import { createClientHost, materializeClientBundle } from '../support/browser-loader.ts'
 
 function nativeRegistry(ctx: Context): SlotRegistry {
@@ -32,6 +34,9 @@ describe('additive native console seats', () => {
         }
       },
     })
+    const fixture = clientFixture()
+    fixture.settings = { value: { ...DEFAULT_SETTINGS, toolDisplay: 'nexus' }, hash: 'seats' }
+    globalThis.fetch = fixture.fetch as typeof fetch
     const mount = face === 'source' ? apply : createClientHost().load().exports.apply as typeof apply
     const fork = ctx.plugin({ name: 'dsh-nexus-client', inject: ['slots', 'locale'], apply: mount })
     await Promise.resolve()

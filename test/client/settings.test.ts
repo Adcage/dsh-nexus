@@ -37,7 +37,7 @@ describe('five-page shared settings draft', () => {
     await input(view.node, en.roleModel, '')
     await input(view.node, en.roleProvider, 'codex-subscription')
     await button(view.node, en.saveSettings).clickAsync()
-    expect(f.settings.value).toEqual({ files: { defaultLines: 500, maxOutputBytes: 16000 }, web: { maxResults: 7, maxCharsPerPage: 15000 }, terminal: { engine: 'pwsh', bashPath: 'C:/Program Files/Git/bin/bash.exe', pwshPath: 'C:/Program Files/PowerShell/7/pwsh.exe' }, agents: { concurrency: 6, maxDepth: 3, childAccess: 'workspace-write', role: { name: 'Reviewer', instructions: 'Review literal text', provider: 'codex-subscription' } }, tools: { read: true, write: true, edit: true, shell: true, web: true, agent: true }, toolDisplay: 'nexus' })
+    expect(f.settings.value).toEqual({ files: { defaultLines: 500, maxOutputBytes: 16000 }, web: { maxResults: 7, maxCharsPerPage: 15000 }, terminal: { engine: 'pwsh', bashPath: 'C:/Program Files/Git/bin/bash.exe', pwshPath: 'C:/Program Files/PowerShell/7/pwsh.exe' }, agents: { concurrency: 6, maxDepth: 3, childAccess: 'workspace-write', role: { name: 'Reviewer', instructions: 'Review literal text', provider: 'codex-subscription' } }, tools: { read: true, write: true, edit: true, shell: true, web: true, agent: true }, toolDisplay: 'native' })
     await button(view.node, en.integrations).clickAsync()
     expect(view.node.textContent).toContain(en.unknown)
     expect(view.node.textContent).toContain(en.registrationHelp)

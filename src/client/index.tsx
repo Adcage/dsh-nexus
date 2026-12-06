@@ -39,17 +39,17 @@ function safeRegistration(register: () => () => void): () => void {
  * in that window and can make a third-party plugin registering the same key at
  * that rank throw, which is the coexistence case this switch exists for.
  *
- * The `nexus` fallback waits for the settings read itself, not for a failed
- * request: `notice` is store-wide, so a failing library read while the settings
- * GET is still in flight would otherwise claim rank 0 in exactly that window.
- * Only a settled settings read with no stored value answers with the default, so
- * a user still gets cards when the settings read is refused.
+ * The `native` fallback is the product default: a settled settings read with no
+ * stored value leaves the host's own cards in place. It still waits for the
+ * settings read itself rather than a failed request — `notice` is store-wide, so
+ * a failing library read while the settings GET is in flight must not decide
+ * presentation in that window either.
  */
 function requestedToolDisplay(store: ConsoleStore): ToolDisplayMode | undefined {
   const snapshot = store.getSnapshot()
   if (snapshot.settingsDraft !== undefined) return snapshot.settingsDraft.toolDisplay
   if (snapshot.settingsSaved !== undefined) return snapshot.settingsSaved.value.toolDisplay
-  return snapshot.settingsSettled ? 'nexus' : undefined
+  return snapshot.settingsSettled ? 'native' : undefined
 }
 function ConsoleIcon({ size }: SidebarPanelIconOwnerProps) {
   return <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4" /><path d="M8 8h8M8 12h8M8 16h5" /></svg>

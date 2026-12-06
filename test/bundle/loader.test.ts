@@ -14,9 +14,24 @@ import { existsSync, readFileSync } from 'node:fs'
 import { describe, expect, it } from 'vitest'
 import { NS, inject } from '../../src/client/index.tsx'
 import { createClientHost, defaultBundlePath, type FakeClientContext } from '../support/browser-loader.ts'
+import { DEFAULT_SETTINGS } from '../../src/runtime/defaults.ts'
 
 const bundlePath = defaultBundlePath()
 const packageName = 'dsh-nexus'
+
+/**
+ * The bundle asks the deployment which cards to draw; the product default is the
+ * host's own, so a case that asserts Nexus cards stores `nexus` explicitly.
+ * @param toolDisplay - mode the fake deployment reports.
+ * @returns a restore function for the previous global fetch.
+ */
+function serveSettings(toolDisplay: 'nexus' | 'auto' | 'native'): () => void {
+  const previous = globalThis.fetch
+  globalThis.fetch = (async (input: string | URL | Request) => String(input).endsWith('/settings')
+    ? Response.json({ value: { ...DEFAULT_SETTINGS, toolDisplay }, hash: 'settings' })
+    : Response.json({ error: { code: 'UNAVAILABLE', message: 'no host' } }, { status: 500 })) as typeof fetch
+  return () => { globalThis.fetch = previous }
+}
 
 describe('built client bundle', () => {
   it('was built before the suite ran', () => {
@@ -38,6 +53,8 @@ describe('built client bundle', () => {
   })
 
   it('registers its dictionaries on mount and removes them on unload, once', async () => {
+    const restore = serveSettings('nexus')
+    try {
     const host = createClientHost()
     const loaded = host.load()
     expect(loaded.id).toBe(packageName)
@@ -54,9 +71,23 @@ describe('built client bundle', () => {
     expect(disposeCountAfterUnload).toBe(7)
     expect(host.locales.size).toBe(0)
     expect(host.slotRegistrations).toEqual([])
+    } finally { restore() }
+  })
+
+  it('leaves the host cards alone when the deployment reports the default mode', async () => {
+    const host = createClientHost()
+    host.load()
+    host.mount()
+    await host.settle()
+    // Four console seats and no Tool card: the product default is the host's own
+    // presentation, so a fresh install changes nothing about tool calls.
+    expect(host.slotRegistrations.filter((row) => row.name === 'tool.call.toolview')).toEqual([])
+    host.unload()
   })
 
   it('survives a second start/stop without leaving a registration behind', async () => {
+    const restore = serveSettings('nexus')
+    try {
     const host = createClientHost()
     host.load()
     host.mount()
@@ -68,6 +99,7 @@ describe('built client bundle', () => {
     host.unload()
     expect(host.locales.size).toBe(0)
     expect(host.disposeCount).toBe(14)
+    } finally { restore() }
   })
 
   it('does not mask a registration whose disposer is missing', () => {
@@ -99,6 +131,8 @@ describe('built client bundle', () => {
   })
 
   it('adds matching sidebar/main/settings cells and one Tool card per owned wire name, and removes only its own entries', async () => {
+    const restore = serveSettings('nexus')
+    try {
     const host = createClientHost()
     host.mount()
     await host.settle()
@@ -108,6 +142,7 @@ describe('built client bundle', () => {
     ])
     host.unload()
     expect(host.slotRegistrations).toEqual([])
+    } finally { restore() }
   })
 
   it('keeps the console seats and registers no tool card when the Tool slot is not declared', async () => {

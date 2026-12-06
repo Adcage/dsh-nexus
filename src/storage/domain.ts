@@ -116,10 +116,10 @@ export const runtimeSettingsSchema: z.ZodType<RuntimeSettings> = z.object({
     maxCharsPerPage: z.number().int().positive().max(WEB_MAX_CHARS_PER_PAGE),
   }),
   // `catch` is the load-boundary normalisation: a record written before this
-  // field existed, or a hand-edited unknown string, opens as the default mode
-  // instead of failing the whole domain open. A save is normalised the same
-  // way, so an unknown mode can never be stored as-is.
-  toolDisplay: z.enum(TOOL_DISPLAY_MODES).catch('nexus'),
+  // field existed, or a hand-edited unknown string, opens as the product default
+  // (the host's own cards) instead of failing the whole domain open. A save is
+  // normalised the same way, so an unknown mode can never be stored as-is.
+  toolDisplay: z.enum(TOOL_DISPLAY_MODES).catch('native'),
   // Same load-boundary rule for the tool set: a record written before the field
   // existed opens with every tool enabled, and a malformed value never fails the
   // whole domain open.

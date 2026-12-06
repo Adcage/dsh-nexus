@@ -17,9 +17,9 @@ const settings = z.object({
     role: z.object({ name: z.string().optional(), instructions: z.string().optional(), model: z.string().optional(), provider: z.string().trim().transform((value) => value === '' ? undefined : value).optional() }).optional() }),
   web: z.object({ maxResults: z.number().int(), maxCharsPerPage: z.number().int() }),
   // The shape check normalises exactly like the host schema, so an older host
-  // response without the field still loads and never reaches registration as an
-  // unknown mode.
-  toolDisplay: z.enum(TOOL_DISPLAY_MODES).catch('nexus'),
+  // response without the field still loads — as the product default (the host's
+  // own cards) — and never reaches registration as an unknown mode.
+  toolDisplay: z.enum(TOOL_DISPLAY_MODES).catch('native'),
   // Same normalisation as the host: a response from an older host without the
   // field loads as every tool enabled.
   tools: z

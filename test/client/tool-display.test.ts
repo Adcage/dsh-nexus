@@ -204,8 +204,18 @@ function expectSingleCells(slots: SlotRegistry): void {
 }
 
 describe('tool display mode registration', () => {
-  it('registers one cell per Nexus wire name at priority 0 in the default mode', async () => {
+  it('leaves the host cards in place when no mode was ever stored', async () => {
     const client = await mountClient(settingsWith(undefined))
+    client.declare()
+    const store = client.store()
+    await settingsLoaded(store)
+    expect(store.getSnapshot().settingsDraft?.toolDisplay).toBe('native')
+    expect(client.slots.entries(SLOT)).toEqual([])
+    await client.close()
+  })
+
+  it('registers one cell per Nexus wire name at priority 0 in Nexus mode', async () => {
+    const client = await mountClient(settingsWith('nexus'))
     client.declare()
     const store = client.store()
     await settingsLoaded(store)
@@ -279,21 +289,21 @@ describe('tool display mode registration', () => {
     expect(toolRegistrations()).toBe(baseline + 6)
   })
 
-  it('loads legacy settings without the field as nexus and never registers an unknown stored string', async () => {
+  it('loads legacy settings without the field as the host default and never registers an unknown stored string', async () => {
     const legacy = await mountClient(settingsWith(undefined))
     legacy.declare()
     const legacyStore = legacy.store()
     await settingsLoaded(legacyStore)
-    expect(legacyStore.getSnapshot().settingsDraft?.toolDisplay).toBe('nexus')
-    expect(priorities(legacy.slots)).toEqual({ shell: 0, web: 0, agent: 0 })
+    expect(legacyStore.getSnapshot().settingsDraft?.toolDisplay).toBe('native')
+    expect(legacy.slots.entries(SLOT)).toEqual([])
     await legacy.close()
 
     const invalid = await mountClient(settingsWith('bogus'))
     invalid.declare()
     const invalidStore = invalid.store()
     await settingsLoaded(invalidStore)
-    expect(invalidStore.getSnapshot().settingsDraft?.toolDisplay).toBe('nexus')
-    expect(priorities(invalid.slots)).toEqual({ shell: 0, web: 0, agent: 0 })
+    expect(invalidStore.getSnapshot().settingsDraft?.toolDisplay).toBe('native')
+    expect(invalid.slots.entries(SLOT)).toEqual([])
   })
 })
 
@@ -330,7 +340,7 @@ describe('tool display boot order and recovery', () => {
     expect(keys(client.slots)).toEqual(['web'])
   })
 
-  it('falls back to nexus rank when the first settings read fails, with the existing error notice', async () => {
+  it('falls back to the host default when the first settings read fails, with the existing error notice', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     try {
       const client = await mountClient(settingsWith('auto'), { failSettings: true, holdSettings: true, preDeclare: true })
@@ -339,7 +349,7 @@ describe('tool display boot order and recovery', () => {
       const store = client.store()
       await vi.waitFor(() => { expect(store.getSnapshot().notice).toBe('error') }, { timeout: 2_000 })
       expect(store.getSnapshot().settingsDraft).toBeUndefined()
-      expect(priorities(client.slots)).toEqual({ shell: 0, web: 0, agent: 0 })
+      expect(client.slots.entries(SLOT)).toEqual([])
     } finally {
       warn.mockRestore()
     }
@@ -458,14 +468,16 @@ describe('tool display control', () => {
     try {
       await button(view.node, en.tools).clickAsync()
       expect(view.node.textContent).toContain(en.toolDisplayHelp)
-      await input(view.node, en.toolDisplay, 'native')
-      expect(store.getSnapshot().settingsDraft?.toolDisplay).toBe('native')
-      expect(view.node.textContent).toContain(en.toolDisplayNativeHelp)
+      // The product default is already the host's cards, so the flow is proven
+      // by switching away from it.
+      await input(view.node, en.toolDisplay, 'nexus')
+      expect(store.getSnapshot().settingsDraft?.toolDisplay).toBe('nexus')
+      expect(view.node.textContent).toContain(en.toolDisplayNexusHelp)
       expect(fixture.requests.filter((request) => request.method === 'PUT')).toEqual([])
       expect(store.getSnapshot().settingsDirty).toBe(true)
       await button(view.node, en.saveSettings).clickAsync()
-      expect(fixture.settings.value.toolDisplay).toBe('native')
-      expect(store.getSnapshot().settingsDraft?.toolDisplay).toBe('native')
+      expect(fixture.settings.value.toolDisplay).toBe('nexus')
+      expect(store.getSnapshot().settingsDraft?.toolDisplay).toBe('nexus')
       expect(store.getSnapshot().settingsDirty).toBe(false)
     } finally {
       view.dispose()
