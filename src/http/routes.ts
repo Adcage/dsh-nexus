@@ -14,6 +14,7 @@ import { NexusError } from '../runtime/errors.ts'
 import type { NexusRuntime } from '../runtime/service.ts'
 import { NEXUS_DOMAIN_NAME, runtimeSettingsSchema } from '../storage/domain.ts'
 import { guardConsoleWrite, HttpError, readConsoleJson } from './guards.ts'
+import { selectTrust, type TrustSelection } from './trust.ts'
 import { inspectBackendRegistrations, inspectModelProviders, createModelInspector, createSubagentProviderRegistry } from './capabilities.ts'
 
 const saveShape = z.strictObject({ value: z.unknown(), expectedHash: z.string().min(1) })
@@ -97,19 +98,15 @@ export function registerRoutes(ctx: Context, runtime: NexusRuntime): () => void 
     }
     return agent
   }
-  /** The deployment's browser-trust decision, owned by its Connection service. */
-  interface TrustGate {
-    requestRejection(request: { headers: Record<string, string | string[] | undefined> }): 401 | 403 | undefined
-  }
-  const route = (gate: TrustGate): WebRoute & { readonly auth?: 'anonymous' } => ({
+  /** The deployment's browser-trust decision, adapted per host line. */
+  const route = (trust: TrustSelection | undefined): WebRoute & { readonly auth?: 'anonymous' } => ({
     kind: 'prefix', path: NEXUS_API_PREFIX,
     /**
-     * Hosts from 0.2.3 on admit every request through `webserver/authorize` and
-     * default an omitted rule to `required`, which answered this route with 503
-     * before its handler ran. Admission is that gate's decision; this route
-     * answers only after the deployment's own browser-trust fence (the
-     * Connection service) admitted the caller, which is why it declares itself
-     * anonymous to the gate on the hosts that read the field.
+     * Hosts from 0.2.3 on run every named route through `webServer.authorize()`,
+     * whose `webserver/authorize` hook applies the Connection fence and answers
+     * 503 for an omitted rule; this route declares itself anonymous so that hook
+     * fences it without requiring a credential. Older hosts have no authorizer,
+     * so the handler asks the Connection service itself.
      */
     auth: 'anonymous',
     handler: async (req: IncomingMessage, res: ServerResponse) => {
@@ -117,10 +114,22 @@ export function registerRoutes(ctx: Context, runtime: NexusRuntime): () => void 
         // Ask the deployment who may call, instead of re-deciding browser trust
         // here: a loopback-only opinion refuses every tunneled or reverse-proxied
         // GUI that the harness itself admits.
-        const rejection = gate.requestRejection({ headers: req.headers })
+        if (trust === undefined) {
+          // Fail closed with a named reason: a route that silently disappears
+          // looks like an empty panel, not like a deployment this build cannot
+          // read.
+          throw new HttpError(503, 'TRUST_UNAVAILABLE',
+            'This deployment exposes no browser-trust decision this plugin understands.')
+        }
+        const rejection = trust.hostFenced ? undefined : trust.gate.decide(req.headers)
         if (rejection !== undefined) {
-          throw new HttpError(rejection, rejection === 401 ? 'UNAUTHENTICATED' : 'UNSAFE_CALLER',
-            'This deployment does not trust the calling browser session.')
+          // 503 means the deployment could not answer at all; 401/403 mean it
+          // answered and refused. Reporting them apart keeps a broken adapter
+          // distinguishable from an untrusted caller.
+          throw rejection === 503
+            ? new HttpError(503, 'TRUST_UNAVAILABLE', 'The deployment could not decide whether to trust this caller.')
+            : new HttpError(rejection, rejection === 401 ? 'UNAUTHENTICATED' : 'UNSAFE_CALLER',
+              'This deployment does not trust the calling browser session.')
         }
         assertAvailable()
         const url = new URL(req.url ?? '/', ctx.webServer.getOrigin())
@@ -194,6 +203,11 @@ export function registerRoutes(ctx: Context, runtime: NexusRuntime): () => void 
         send(res, 200, result)
       } catch (error) {
         const failure = httpFailure(error)
+        // An unexpected failure is ours to explain in the log: the client only
+        // gets a sanitized shape, so silence here means an unreproducible 500.
+        if (failure.status >= 500 && !(error instanceof NexusError) && failure.code === 'INTERNAL_ERROR') {
+          ctx.logger('dsh-nexus').warn(`console route failed: ${error instanceof Error ? `${error.name}: ${error.message}` : String(error)}`)
+        }
         send(res, failure.status, { error: { code: failure.code, message: failure.message } } satisfies ConsoleError)
       }
     },
@@ -203,14 +217,22 @@ export function registerRoutes(ctx: Context, runtime: NexusRuntime): () => void 
       detachRuntime = runtime.attach('console-http', dispose)
       // The browser carrier mounts in its own row, in no guaranteed order relative
       // to this one. Waiting for it keeps a late Connection from leaving the
-      // console API silently unregistered, and a host without it serves none.
-      const stopWaiting = ctx.inject(['connection'], (trustCtx) => {
-        const candidate = trustCtx.get('connection') as TrustGate | undefined
-        if (candidate === undefined || typeof candidate.requestRejection !== 'function') return
-        unregister = trustCtx.effect(() => trustCtx.webServer.register(route(candidate)), 'dsh-nexus console route')
-      })
+      // console API unregistered; a deployment this build cannot read still
+      // serves the route and refuses per request with a named 503.
+      const waiting: Array<() => unknown> = []
+      const registerWith = (scope: Context, trust: TrustSelection | undefined): void => {
+        const off = scope.effect(() => scope.webServer.register(route(trust)), 'dsh-nexus console route')
+        waiting.push(() => off())
+      }
+      /** Stop one `inject` fiber: its `dispose` is a property, not a callable fiber. */
+      const stopFiber = (fiber: { dispose(): Promise<void> }): void => {
+        waiting.push(() => fiber.dispose())
+      }
+      stopFiber(ctx.inject(['connection'], (trustCtx) => {
+        registerWith(trustCtx, selectTrust(trustCtx.webServer, trustCtx.get('connection')))
+      }))
       const previousUnregister = unregister
-      unregister = () => { stopWaiting.dispose(); previousUnregister?.() }
+      unregister = () => { for (const stop of waiting.splice(0)) stop(); previousUnregister?.() }
     } catch (error) { dispose(); throw error }
     return dispose
   }, 'dsh-nexus console HTTP')

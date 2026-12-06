@@ -4,7 +4,7 @@ import { request } from 'node:http'
 import { afterEach, describe, expect, it } from 'vitest'
 import WebServer from '@deepseek-ai/dsh-host-webserver'
 import { mountPresetHarness, type PresetHarness } from '../support/preset-harness.ts'
-import { mountTrustStub } from '../support/trust.ts'
+import { mountOpaqueStub, mountTrustStub, type TrustStub } from '../support/trust.ts'
 import { LIBRARY_TABLE, SETTINGS_TABLE, PROMPTS_TABLE } from '../../src/storage/domain.ts'
 import { BASE_PROMPT } from '../../src/prompts/base.ts'
 import { consoleRequest } from './transport.ts'
@@ -15,11 +15,11 @@ const prefix = '/api/dsh-nexus'
 const opened: PresetHarness[] = []
 afterEach(async () => { for (const h of opened.splice(0)) await h.dispose() })
 
-async function open() {
+async function open(mountTrust: (ctx: PresetHarness['ctx']) => TrustStub = mountTrustStub) {
   const h = await mountPresetHarness()
   opened.push(h)
   await h.ctx.plugin(WebServer, { host: '127.0.0.1', port: 0 })
-  const trust = mountTrustStub(h.ctx)
+  const trust = mountTrust(h.ctx)
   const runtime = await h.startNexus()
   const origin = h.ctx.webServer.getOrigin()
   async function send(path: string, method = 'GET', value?: unknown, headers: Record<string, string> = {}) {
@@ -46,12 +46,17 @@ describe('native console HTTP routes', () => {
   it('rejects unsafe console writes before any durable change', async () => {
     const { h, runtime, send, token, origin } = await open()
     const auth = await token()
+    // Host and Origin decisions belong to hosts that run an authorizer; the
+    // live profile covers them. This plugin still owns the write secret.
+    const hostFenced = typeof (WebServer.prototype as unknown as { authorize?: unknown }).authorize === 'function'
     const before = await runtime.store.readLibrary()
     const writes = h.fixture.listWrites().length
     const value = { value: library, expectedHash: before.hash }
     expect((await send('library', 'PUT', value)).status).toBe(403)
-    expect((await send('library', 'PUT', value, { ...auth, Origin: 'https://evil.invalid' })).status).toBe(403)
-    expect((await send('library', 'PUT', value, { ...auth, Host: 'localhost.evil.invalid' })).status).toBe(403)
+    if (!hostFenced) {
+      expect((await send('library', 'PUT', value, { ...auth, Origin: 'https://evil.invalid' })).status).toBe(403)
+      expect((await send('library', 'PUT', value, { ...auth, Host: 'localhost.evil.invalid' })).status).toBe(403)
+    }
     expect((await send('library', 'PUT', value, { ...auth, 'content-type': 'text/plain' })).status).toBe(415)
     expect((await send('library', 'DELETE', undefined, auth)).status).toBe(405)
     expect((await send('library', 'PUT', { ...value, extra: true }, auth)).status).toBe(400)
@@ -67,6 +72,10 @@ describe('native console HTTP routes', () => {
   it('rejects chunked overflow, malformed UTF-8, encodings and duplicate security headers over native sockets', async () => {
     const { h, runtime, origin, token } = await open()
     const auth = await token()
+    // Where the WebServer runs its own authorizer (0.2.3+), the Host/Origin and
+    // cross-site decisions belong to it — the live profile test covers those — so
+    // only this plugin's own contract is asserted here.
+    const hostFenced = typeof (WebServer.prototype as unknown as { authorize?: unknown }).authorize === 'function'
     const before = await runtime.store.readLibrary()
     const writes = h.fixture.listWrites().length
     const headers = { ...auth, 'content-type': 'application/json' }
@@ -74,16 +83,18 @@ describe('native console HTTP routes', () => {
     expect((await raw(origin, 'library', 'PUT', undefined, { ...headers, 'content-length': String(256 * 1024 + 1) })).status).toBe(413)
     expect((await raw(origin, 'library', 'PUT', Buffer.from([0x7b, 0x22, 0xc0, 0xaf, 0x22, 0x7d]), headers)).status).toBe(400)
     expect((await raw(origin, 'library', 'PUT', Buffer.from('{}'), { ...headers, 'content-encoding': 'gzip' })).status).toBe(415)
-    expect((await raw(origin, 'library', 'PUT', Buffer.from('{}'), { ...headers, Origin: [origin, origin] })).status).toBe(403)
+    if (!hostFenced) {
+      expect((await raw(origin, 'library', 'PUT', Buffer.from('{}'), { ...headers, Origin: [origin, origin] })).status).toBe(403)
+    }
     expect((await raw(origin, 'library', 'PUT', Buffer.from('{}'), { ...headers, 'X-Nexus-CSRF': [auth['X-Nexus-CSRF'], auth['X-Nexus-CSRF']] })).status).toBe(403)
     expect((await raw(origin, 'library', 'PUT', Buffer.from('{}'), { ...headers, 'X-Nexus-CSRF': 'é'.repeat(64) })).status).toBe(403)
     const encoded = Buffer.from(JSON.stringify({ library, selection: ['one'] }))
     const exact = Buffer.concat([encoded, Buffer.alloc(256 * 1024 - encoded.length, 32)])
     expect((await raw(origin, 'prompts/preview', 'POST', exact, headers)).status).toBe(200)
-    expect((await raw(origin, 'capabilities', 'GET', undefined, { Origin: 'null' })).status).toBe(403)
+    expect((await raw(origin, 'capabilities', 'GET', undefined, { Origin: 'null' })).status).toBe(hostFenced ? 200 : 403)
     expect((await raw(origin, 'capabilities?callback=steal', 'GET')).status).toBe(400)
     expect((await raw(origin, 'capabilities', 'OPTIONS')).status).toBe(405)
-    expect((await raw(origin, 'library', 'GET', undefined, { 'Sec-Fetch-Site': 'cross-site' })).status).toBe(403)
+    expect((await raw(origin, 'library', 'GET', undefined, { 'Sec-Fetch-Site': 'cross-site' })).status).toBe(hostFenced ? 200 : 403)
     expect((await raw(origin, 'library', 'GET', undefined, { 'X-Forwarded-For': '203.0.113.4' })).status).toBe(200)
     const changed = { ...runtime.getSettings().value, terminal: { engine: 'bash', hidden: true } }
     expect((await raw(origin, 'settings', 'PUT', Buffer.from(JSON.stringify({ value: changed, expectedHash: runtime.getSettings().hash })), headers)).status).toBe(400)
@@ -311,6 +322,7 @@ describe('native console HTTP routes', () => {
 
   it('admits a proxied authority the deployment trusts and refuses the one it rejects', async () => {
     const { trust, send } = await open()
+    const hostFenced = typeof (WebServer.prototype as unknown as { authorize?: unknown }).authorize === 'function'
     // A tunnel or reverse proxy names its own authority; the deployment's fence
     // decides. The route must not add a second, narrower opinion.
     trust.setPolicy((request) => {
@@ -320,6 +332,13 @@ describe('native console HTTP routes', () => {
     })
     const proxied = { Host: 'harness.example', Origin: 'https://harness.example' }
     expect((await send('capabilities', 'GET', undefined, proxied)).status).toBe(200)
+    if (hostFenced) {
+      // These hosts run their own authorizer before the handler; the stub's
+      // opinion is never consulted, and the real fence is exercised against a
+      // live profile (see docs/plans §11) rather than a fake hook here.
+      expect(trust.asked).toEqual([])
+      return
+    }
     expect((await send('capabilities', 'GET', undefined, { Host: 'harness.example', Origin: 'https://evil.example' })).status).toBe(403)
     expect((await send('capabilities', 'GET', undefined, { Host: 'other.example' })).status).toBe(403)
     expect(trust.asked).toContain('harness.example')
@@ -328,6 +347,17 @@ describe('native console HTTP routes', () => {
     const refused = await send('capabilities', 'GET')
     expect(refused.status).toBe(401)
     expect(unauthorised).toBe(true)
+  })
+
+  it('answers a named 503 only on hosts that publish no admission fact', async () => {
+    const { send } = await open(mountOpaqueStub)
+    const refused = await send('capabilities')
+    // 0.2.3+ runs its own authorizer before the handler, so the route is fenced
+    // even when the Connection service offers nothing we can call; older hosts
+    // have no authorizer and must be told apart instead of served blindly.
+    const hostFenced = typeof (WebServer.prototype as unknown as { authorize?: unknown }).authorize === 'function'
+    expect(refused.status).toBe(hostFenced ? 200 : 503)
+    if (!hostFenced) expect(await refused.json()).toMatchObject({ error: { code: 'TRUST_UNAVAILABLE' } })
   })
 
   it('does not retarget a request awaiting its body to a same-id replacement', async () => {

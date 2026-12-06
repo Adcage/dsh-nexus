@@ -74,7 +74,11 @@ package.json "name"  ==  cordis.patch.yml 行 id  ==  src/index.ts `export const
 - 绝不注册不是自己声明的 slot（`slots.inject(ownerKey, cb)` 里做）。
 - 要改宿主已有控件：用**更低 priority shadow**，不要替换；相同 priority 会抛错。
 - slot 的 `inject` 工厂里不许抛异常——抛了会被静默退役一整个页面生命周期；跨界字段一律当可选。
-- **命名路由的浏览器信任不是我们的事。** 调用部署的 `ctx.connection.requestRejection({ headers })`（宿主：*applies the Host/Origin fence and requires an authenticated live Peer*），再自己校验 method / body 形状。**不要**自建 loopback-Host、端口相等、Origin 协议相等这类更窄的判定——0.1.24 之前正是它让隧道与反代下的面板全部 403，而其余界面正常。`connection` 由别的行挂载，用 `ctx.inject(['connection'], …)` 等它就绪，只读一次会让路由静默不注册。写入的 instance token 仍保留为第二道。
+- **命名路由的浏览器信任不是我们的事。** 两种宿主世代，两种事实，都用能力探测选：
+  - 0.2.3+：`webServer.authorize()` 在 handler 之前跑 `webserver/authorize`，Connection 的钩子在那里做 Host/Origin 围栏；路由声明 `auth: 'anonymous'` 即可（跳过凭据校验≠跳过围栏）。**不要**再调 `admit()`：它会读内部服务 `connection.authentication`，而 Cordis 把服务调用绑定到调用者上下文，会报 `cannot get property "..." without inject`。
+  - 0.2.1/0.2.2：WebServer 没有 authorizer，路由直接进 handler，必须自己问 `ctx.connection.requestRejection({ headers })`。
+  - 两者都不存在：路由仍然注册，每请求回一个具名 503，**绝不静默不注册**（0.1.24 的 `typeof requestRejection === 'function'` 早退就把面板变成 404，且激活看起来正常）。
+  - 写入的 instance token 保留为第二道；把这两条事实的契约断言写进 `test/http/trust.test.ts`，矩阵每条线都会拿**实装包**去验。
 - 浏览器半不 import 宿主 UI 包；样式只用 `--dsw-alias-*` token；文案走 `src/locale/{zh,en}.json`。
 
 ## 6. 工具契约（模型可见）

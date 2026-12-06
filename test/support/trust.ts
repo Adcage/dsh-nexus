@@ -1,31 +1,34 @@
 /**
- * A Connection stand-in for the console route suites.
+ * Connection stand-ins for the console route suites.
  *
- * The real decision belongs to the deployment's Connection service; these tests
- * cover two things only: that the route asks it, and that the rest of the
- * console contract is unchanged. The default policy mirrors what the real fence
- * does for a loopback GUI, so unrelated cases need no per-test setup.
+ * A real deployment presents one of two shapes: `requestRejection` through
+ * 0.2.2, `admit` from 0.2.3 on. Both are mounted here so the route is tested
+ * against each, and a third "no decision" service proves the route fails closed
+ * with a named 503 instead of vanishing.
  *
  * @module dsh-nexus/test/support/trust
  */
 
 import type { Context } from '@deepseek-ai/cordis'
 
-/** One browser-trust decision the route asked for. */
+/** One browser-trust request the route asked for. */
 export interface TrustRequest {
   readonly headers: Record<string, string | string[] | undefined>
 }
 
+/** Decides one request; mirrors the host's own fence for loopback traffic. */
+export type Policy = (request: TrustRequest) => 401 | 403 | undefined
+
 /** The stub's observable surface. */
 export interface TrustStub {
-  /** Authorities the route was asked about, in order (Host header). */
+  /** Authorities the route asked about, in order (Host header). */
   readonly asked: readonly string[]
   /** Change the policy after mounting. */
-  setPolicy(policy: (request: TrustRequest) => 401 | 403 | undefined): void
+  setPolicy(policy: Policy): void
 }
 
-/** Loopback authority plus a same-authority Origin, mirroring the real fence's shape. */
-function loopbackPolicy(request: TrustRequest): 401 | 403 | undefined {
+/** Loopback authority plus a same-authority Origin, like the host fence. */
+export function loopbackPolicy(request: TrustRequest): 401 | 403 | undefined {
   const host = request.headers.host
   if (typeof host !== 'string') return 403
   const hostname = host.replace(/:\d+$/, '').replace(/^\[|\]$/g, '')
@@ -41,13 +44,8 @@ function loopbackPolicy(request: TrustRequest): 401 | 403 | undefined {
   }
 }
 
-/**
- * Provide a `connection` service that records what the route asked.
- * @param ctx - context to provide the service on.
- * @param policy - decision function; defaults to admitting loopback authorities only.
- * @returns the observable stub.
- */
-export function mountTrustStub(ctx: Context, policy = loopbackPolicy): TrustStub {
+/** A service whose `requestRejection` answers, as hosts through 0.2.2 provide. */
+export function mountTrustStub(ctx: Context, policy: Policy = loopbackPolicy): TrustStub {
   const asked: string[] = []
   let decide = policy
   ctx.provide('connection', {
@@ -59,4 +57,8 @@ export function mountTrustStub(ctx: Context, policy = loopbackPolicy): TrustStub
   return { asked, setPolicy: (next) => { decide = next } }
 }
 
-export { loopbackPolicy }
+/** A service this build cannot read: neither decision exists. */
+export function mountOpaqueStub(ctx: Context): TrustStub {
+  ctx.provide('connection', { createPeer: () => ({}) })
+  return { asked: [], setPolicy: () => undefined }
+}

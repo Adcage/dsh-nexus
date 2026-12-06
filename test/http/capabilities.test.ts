@@ -59,8 +59,11 @@ it('distinguishes absent services, empty public registries and unknown web backe
     const began = Date.now()
     expect(await (await consoleRequest(`${endpoint}?provider=catalog-route`)).json()).toEqual({ models: [] })
     expect(Date.now() - began).toBeLessThan(3000)
-    // Queries cannot bypass the existing origin/host guard or request grammar.
-    expect((await consoleRequest(`${endpoint}?provider=catalog-route`, 'GET', undefined, { Origin: 'https://evil.invalid' })).status).toBe(403)
+    // Queries cannot bypass the request grammar; the origin/host decision is the
+    // deployment's: hosts with an authorizer fence it before this handler runs.
+    if (typeof (WebServer.prototype as unknown as { authorize?: unknown }).authorize !== 'function') {
+      expect((await consoleRequest(`${endpoint}?provider=catalog-route`, 'GET', undefined, { Origin: 'https://evil.invalid' })).status).toBe(403)
+    }
     expect((await consoleRequest(`${endpoint}?provider=a&provider=b`)).status).toBe(400)
     providers.mockRestore()
     modelRead.mockRestore()
