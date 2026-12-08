@@ -112,8 +112,10 @@ dsh plugin --profile <profile> add <绝对路径>/dist/dsh-nexus-<version>.tgz
 ## 使用
 
 1. 新会话选择 `Nexus` 预设（原生 `standard` 不受影响）。
-2. Nexus 预设提供 `read`、`write`、`edit`、`shell`、`web`、`agent` 六个工具，并保留原生技能、结构化提问、待办与压缩机制。
-3. 设置里的 `dsh-nexus` 卡片进入控制台：提示词、工具、终端、内部 Agent、集成五个子页。
+2. Nexus 预设提供 `read`、`write`、`edit`、`shell`、`web`、`agent` 六个工具，并保留压缩机制。
+3. **只替换这六类能力，其余原生能力照旧挂着。** 宿主的 Web 组合把每个 Agent 面插件都下放到预设自己挂，所以少一行就等于那项功能在这个预设里彻底消失。Nexus 保留的原生周边行：项目指令（`AGENTS.md`）、时钟上下文（`time-context`）、技能发现与加载（`skill-filesystem`／`tool-skill`）、`/goal` 命令与模型侧目标工具（`command-goal`／`tool-goal`）、计划模式（`/plan`、`exit_plan_mode` 与计划评审）、定时任务工具（`tool-schedule`）、结构化提问（`tool-ask-user`）、待办（`tool-todo`）、交付物声明（`present`）；`/compact` 在两条压缩分支里都保留。
+4. 只有**每条受支持宿主线都声明过**的周边行进静态清单；线间不一致的能力（Office 文档工具在 0.2.2 是 `dsh-tool-office`、0.2.3 是 `dsh-tool-document`，以及 `tool-cordis`、官方 `dsh-doc` 技能目录）不在这里猜，由“读宿主自身预设声明”的派生步骤补——否则老线上一个不存在的模块会让整个预设不可用。
+5. 设置里的 `dsh-nexus` 卡片进入控制台：提示词、工具、终端、内部 Agent、集成五个子页。
 
 控制台的「工具 → 工具调用显示」决定 Nexus 自己的 `shell`／`web`／`agent` 调用如何出现，默认是 Nexus 卡片：
 

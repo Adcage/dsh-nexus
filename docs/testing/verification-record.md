@@ -309,3 +309,24 @@ node <dsh>/lib/runner.js --workspace "<dir>" --temp "<dir>" --mode read-only|wor
 - **状态码口径修正**：进程退出状态是 `3221225794`（`0xC0000142`），stderr 里的 Win32 API 错误才是 `0xC0000022`（`3221225506`）。此前文档把它们写成同一个值，本波已在前台拒绝消息、README、manual-acceptance 与本文 §4.1 更正；数值守卫（`3221225794`）与 stderr 正则未改。
 - **C1 的边界**：§6.2 的无模型探针只证明「生成域激活 + 活会话 + persona 快照 + 原生 `agentPreset` 投影」。它**没有**证明六个工具的真实 schema、请求内系统层顺序、GUI/主题、图片/联网或第三方安装，也没有证明 AC-17。
 - **AC-07** 仍是环境阻塞，不是用户批准的降级；命名拒绝只覆盖**前台** `run`。
+
+## 10. 2026-12-08 · 0.1.32 真实 profile 验收：原生周边能力恢复
+
+目的：确认 `src/preset/definition.ts` 把「除被替换的六类能力外，其余原生周边行一律保留」真正落到了运行中的 DSH，而不是只在测试夹具里成立。
+
+环境：全新隔离 profile `nexus-ambient`（`scripts/dev-profile.mjs` → `.dev-home`，不碰日常 profile），用 `pnpm pack` 产出的 `dist/dsh-nexus-0.1.32.tgz` 经官方命令安装。模型侧在该测试 profile 的用户 patch 层里接了一个本地 OpenAI 兼容桩（`api: openai-completions`、`baseURL: 127.0.0.1:19600`、`apiKeyEnv: MOCK_KEY`），因此**没有使用任何账号、没有任何外网请求**，桩会完整记录每次请求体。
+
+| 事实 | 怎么读出来的 | 结果 |
+| --- | --- | --- |
+| 预设入列 | `agentPresets/list` | `standard` / **`nexus`（name: Nexus）** / `ptc` / `minimal` / `cordis` |
+| Nexus 会话成立 | `session/create` + `agentPreset: nexus`，再读 `/api/dsh-nexus/sessions` | 会话 id 返回，且该会话被本插件自身报告为活跃 Nexus actor |
+| 组合行全部活跃 | `pluginInventory/list` → nexus 预设的 rows（`fiberPhase`） | 15 行全部 `enabled: true, phase: active`：`dsh-nexus/preset`、`agent-instructions`、`skill-filesystem`、`tool-skill`、`time-context`、`command-goal`、`tool-goal`、`tool-schedule`、`tool-ask-user`、`tool-todo`、`tool-present`、`plan-mode`、`compaction-basic`、`command-compact`、`tool-result-pruner`；预设 `broken: null` |
+| 命令面 | `commands/list`（`agentId`） | `["compact","export","feedback","goal","permission","plan"]` —— 用户报告的 `/goal` 与 `/plan`、以及被修好的 `/compact` 都在 |
+| 模型侧工具（一次真实请求） | 本地桩记录到的 `POST /v1/chat/completions` 请求体 | **17 个工具**：`agent`、`ask_user_question`、`create_goal`、`edit`、`get_goal`、`present`、`read`、`schedule_create`、`schedule_edit`、`schedule_list`、`schedule_view`、`shell`、`skill`、`todo_write`、`update_goal`、`web`、`write`。即 Nexus 六件套 + 原生 skill/提问/待办 + 目标三工具 + 定时任务四工具 + `present`；**没有** `bash`/`pwsh`/`fs`/`subagent` 等被替换工具；`exit_plan_mode` 平时不出现 |
+| 系统提示词里的周边段 | 同一请求的 system 消息 | 含 `create_goal` 的目标策略段与定时任务的使用约束段（`Only create or modify scheduled tasks at t…`），说明周边行的提示词贡献也进来了 |
+| `/goal` 端到端 | `commands/execute`（`/goal create 把 Nexus 的原生周边能力全部恢复并验证`）→ `session/projections` | 返回 `Goal created / Status: active / Rounds: 0/256 / Activation: armed`；投影 `goal.phase = "active"`、`maxGoalRounds: 256`（GUI 的 GoalBar 读的正是这个投影） |
+| `/plan` 端到端 | `commands/execute`（`/plan 设计一次迁移`）→ `session/projections` | 返回 `Plan mode on. Use /plan off to leave.`；投影 `plan.active = true` |
+
+边界（不夸大）：GUI 的像素级渲染未由自动化验证，只把同一份数据来源（`goal`/`plan` 投影、`commands/list`）读了出来，并把这个测试实例开在会话侧栏供目视；客户端视觉检查仍算**未执行**。
+
+发布门禁的一处环境问题：`pnpm pack:plugin` 内嵌 `pnpm check`，本次在该机上连续撞到与改动无关的 Windows `EPERM` rename 抖动（`test/web/results.test.ts`、`test/runtime/store.test.ts` 的原子写竞争，重跑即过），因此 `dist/dsh-nexus-0.1.32.tgz` 是在 `pnpm check` 单独绿过之后用 `pnpm pack` 产出的，并单独核对了 tarball 内容（`lib/` 四份产物 + `cordis.patch.yml` + `package.json`）。

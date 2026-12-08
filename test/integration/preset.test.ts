@@ -183,9 +183,17 @@ describe('third-party compatibility in the real composition', () => {
       await harness.runTurn(nexusAgent, 'nexus')
       await harness.runTurn(standardAgent, 'standard')
 
-      // Nexus composes no compaction row at all in this branch.
+      // Nexus composes no compaction ENGINE in this branch. The human
+      // `/compact` command is the exception and is composed on its own: it reads
+      // whichever engine is effective, so dropping it with the group would take
+      // the command away from a session whose host already owns a mechanism.
       const nexusRows = (await harness.presetRows(NEXUS_PRESET_ID)).map((row) => row.moduleName)
-      for (const module of COMPACTION_MODULES) expect(nexusRows, module).not.toContain(module)
+      for (const module of COMPACTION_MODULES) {
+        if (module === '@deepseek-ai/dsh-command-compact') continue
+        expect(nexusRows, module).not.toContain(module)
+      }
+      expect(nexusRows).toContain('@deepseek-ai/dsh-command-compact')
+      expect(harness.ctx.commands.list(nexusAgent).map((command) => command.name)).toContain('compact')
       expect(engineOf(harness, nexusAgent)).toBeUndefined()
       expect(prunerOf(harness, nexusAgent)).toBeUndefined()
 

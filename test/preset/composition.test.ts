@@ -27,8 +27,33 @@ import { toolSchemas } from '../support/tools.ts'
 /** The six tools the Nexus preset owns. */
 const NEXUS_CORE = ['read', 'write', 'edit', 'shell', 'web', 'agent'] as const
 
-/** The native surfaces a Nexus session must keep. */
+/**
+ * The native surfaces a Nexus session must keep.
+ *
+ * Nexus replaces the file, shell, network and delegation tools only. The clock,
+ * goal, plan, schedule and deliverable surfaces are ambient product
+ * capabilities, so the preset mounts them as shipped; a preset that omitted one
+ * would silently delete it from every Nexus session.
+ */
 const NATIVE_SURFACES = ['skill', 'ask_user_question', 'todo_write'] as const
+
+/**
+ * The ambient native surfaces this preset mounts on top of those.
+ *
+ * The harness's `standard` fixture does not compose them, which is what makes
+ * them evidence for THIS preset's own rows rather than for the host. Only the
+ * schedule names every supported host line shares are pinned: 0.2.1 ships
+ * `schedule_delete`/`schedule_update` where later lines ship
+ * `schedule_view`/`schedule_edit`.
+ */
+const KEPT_AMBIENT_SURFACES = [
+  'get_goal',
+  'create_goal',
+  'update_goal',
+  'schedule_create',
+  'schedule_list',
+  'present',
+] as const
 
 /**
  * Names a THIRD-PARTY plugin registers that also describe first-party tools.
@@ -71,7 +96,9 @@ describe('nexus preset composition', () => {
       await harness.runTurn(nexusAgent, 'compose')
       const names = harness.toolNamesOf(nexusAgent)
 
-      expect(names).toEqual(expect.arrayContaining([...NEXUS_CORE, ...NATIVE_SURFACES, 'example_extra_tool']))
+      expect(names).toEqual(
+        expect.arrayContaining([...NEXUS_CORE, ...NATIVE_SURFACES, ...KEPT_AMBIENT_SURFACES, 'example_extra_tool']),
+      )
       // A name never proves who registered a tool: every colliding third-party
       // tool stays visible to a Nexus session, beside the Nexus tool that covers
       // the same capability. Their co-existence is the honest overlap this preset
@@ -143,12 +170,16 @@ describe('nexus preset composition', () => {
       await harness.startNexus()
       const agent = await harness.createAgent('nexus-inherited', NEXUS_PRESET_ID)
 
-      // The definition composes no compaction row at all in this branch.
+      // The definition composes no compaction ENGINE row in this branch, but it
+      // does keep the human `/compact` command: that command reads whichever
+      // service is effective, and a session whose host already owns the mechanism
+      // must not lose the command with the group it used to sit in.
       const rows = await harness.presetRows(NEXUS_PRESET_ID)
       const modules = rows.map((row) => row.moduleName)
       expect(modules).not.toContain('@deepseek-ai/dsh-compaction-basic')
       expect(modules).not.toContain('@deepseek-ai/dsh-compaction-tool-result-pruner')
-      expect(modules).not.toContain('@deepseek-ai/dsh-command-compact')
+      expect(modules).toContain('@deepseek-ai/dsh-command-compact')
+      expect(harness.ctx.commands.list(agent).map((command) => command.name)).toContain('compact')
 
       // And the Agent's effective pair IS the inherited host pair: the preset
       // provides no compaction service of its own (`serviceFor` reads only the
@@ -394,6 +425,12 @@ describe('nexus preset composition', () => {
       for (const tool of NATIVE_SURFACES) {
         expect(nexusTools).toContain(tool)
         expect(standardTools).toContain(tool)
+      }
+      // The ambient surfaces exist only through the Nexus rows: the standard
+      // fixture composes none of them, so their presence is this preset's work.
+      for (const tool of KEPT_AMBIENT_SURFACES) {
+        expect(nexusTools).toContain(tool)
+        expect(standardTools).not.toContain(tool)
       }
 
       // A non-Nexus caller cannot reach a Nexus registration through the

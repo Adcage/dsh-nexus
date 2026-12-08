@@ -1,6 +1,6 @@
 {
   "name": "dsh-nexus",
-  "version": "0.1.31",
+  "version": "0.1.32",
   "description": "Nexus preset, core tools, system-prompt modules and console for the DeepSeek Harness",
   "keywords": [
     "deepseek-harness",
@@ -73,6 +73,7 @@
   "peerDependencies": {
     "@deepseek-ai/cordis": "~4.0.5 || ~4.1.0 || ~4.2.0-alpha.2",
     "@deepseek-ai/dsh-attachment": ">=0.2.1-rc.2 <0.2.2 || >=0.2.2-rc.1 <0.2.3 || >=0.2.3-alpha.1 <0.3.0",
+    "@deepseek-ai/dsh-client-connection": ">=0.2.1-rc.2 <0.2.2 || >=0.2.2-rc.1 <0.2.3 || >=0.2.3-alpha.1 <0.3.0",
     "@deepseek-ai/dsh-client-locale": ">=0.2.1-rc.2 <0.2.2 || >=0.2.2-rc.1 <0.2.3 || >=0.2.3-alpha.1 <0.3.0",
     "@deepseek-ai/dsh-fs": ">=0.2.1-rc.2 <0.2.2 || >=0.2.2-rc.1 <0.2.3 || >=0.2.3-alpha.1 <0.3.0",
     "@deepseek-ai/dsh-host-webserver": ">=0.2.1-rc.2 <0.2.2 || >=0.2.2-rc.1 <0.2.3 || >=0.2.3-alpha.1 <0.3.0",
@@ -90,8 +91,7 @@
     "@deepseek-ai/dsh-terminal": ">=0.2.1-rc.2 <0.2.2 || >=0.2.2-rc.1 <0.2.3 || >=0.2.3-alpha.1 <0.3.0",
     "@deepseek-ai/dsh-terminal-bash": ">=0.2.1-rc.2 <0.2.2 || >=0.2.2-rc.1 <0.2.3 || >=0.2.3-alpha.1 <0.3.0",
     "@deepseek-ai/dsh-tools": ">=0.2.1-rc.2 <0.2.2 || >=0.2.2-rc.1 <0.2.3 || >=0.2.3-alpha.1 <0.3.0",
-    "@deepseek-ai/schemastery": "~3.18.5 || ~3.19.0",
-    "@deepseek-ai/dsh-client-connection": ">=0.2.1-rc.2 <0.2.2 || >=0.2.2-rc.1 <0.2.3 || >=0.2.3-alpha.1 <0.3.0"
+    "@deepseek-ai/schemastery": "~3.18.5 || ~3.19.0"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "~4.1.0",
@@ -103,6 +103,7 @@
     "@deepseek-ai/dsh-agent-preset": "0.2.2-rc.5",
     "@deepseek-ai/dsh-agent-preset-registry": "0.2.2-rc.5",
     "@deepseek-ai/dsh-attachment": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-client-connection": "0.2.2-rc.5",
     "@deepseek-ai/dsh-client-locale": "0.2.2-rc.5",
     "@deepseek-ai/dsh-client-ui-layout": "0.2.2-rc.5",
     "@deepseek-ai/dsh-client-ui-renderer": "0.2.2-rc.5",
@@ -110,6 +111,7 @@
     "@deepseek-ai/dsh-client-ui-sidebar": "0.2.2-rc.5",
     "@deepseek-ai/dsh-client-ui-slots": "0.2.2-rc.5",
     "@deepseek-ai/dsh-command-compact": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-command-goal": "0.2.2-rc.5",
     "@deepseek-ai/dsh-commands": "0.2.2-rc.5",
     "@deepseek-ai/dsh-compaction": "0.2.2-rc.5",
     "@deepseek-ai/dsh-compaction-basic": "0.2.2-rc.5",
@@ -118,12 +120,15 @@
     "@deepseek-ai/dsh-fs-local": "0.2.2-rc.5",
     "@deepseek-ai/dsh-fs-patch": "0.2.2-rc.5",
     "@deepseek-ai/dsh-fs-sandbox": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-goal": "0.2.2-rc.5",
     "@deepseek-ai/dsh-host-webserver": "0.2.2-rc.5",
     "@deepseek-ai/dsh-jobs": "0.2.2-rc.5",
     "@deepseek-ai/dsh-jobs-local": "0.2.2-rc.5",
     "@deepseek-ai/dsh-llm": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-plan-mode": "0.2.2-rc.5",
     "@deepseek-ai/dsh-sandbox": "0.2.2-rc.5",
     "@deepseek-ai/dsh-sandbox-policy": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-schedule": "0.2.2-rc.5",
     "@deepseek-ai/dsh-session": "0.2.2-rc.5",
     "@deepseek-ai/dsh-session-persistence": "0.2.2-rc.5",
     "@deepseek-ai/dsh-session-persistence-jsonl": "0.2.2-rc.5",
@@ -145,8 +150,12 @@
     "@deepseek-ai/dsh-system-prompt": "0.2.2-rc.5",
     "@deepseek-ai/dsh-terminal": "0.2.2-rc.5",
     "@deepseek-ai/dsh-terminal-bash": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-time-context": "0.2.2-rc.5",
     "@deepseek-ai/dsh-token-meter": "0.2.2-rc.5",
     "@deepseek-ai/dsh-tool-ask-user": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-tool-goal": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-tool-present": "0.2.2-rc.5",
+    "@deepseek-ai/dsh-tool-schedule": "0.2.2-rc.5",
     "@deepseek-ai/dsh-tool-skill": "0.2.2-rc.5",
     "@deepseek-ai/dsh-tool-todo": "0.2.2-rc.5",
     "@deepseek-ai/dsh-tools": "0.2.2-rc.5",
@@ -164,7 +173,6 @@
     "react-dom": "18.3.1",
     "tsdown": "^0.22.2",
     "typescript": "^5.7.2",
-    "vitest": "^3.0.0",
-    "@deepseek-ai/dsh-client-connection": "0.2.2-rc.5"
+    "vitest": "^3.0.0"
   }
 }

@@ -5,8 +5,8 @@
  * registry, the production AgentLoop and Agent registry, the real session store
  * with JSONL persistence and the SQLite query backend, the enforcing filesystem
  * with the shared sandbox policy, the real working-directory, shell-env,
- * job-registry, terminal, skill, question, command, token-meter and
- * in-process subagent services, the real storage domain, the real native
+ * job-registry, terminal, skill, question, command, token-meter, goal, schedule
+ * and in-process subagent services, the real storage domain, the real native
  * `agent-instructions`/skill/question/todo rows through the definition, and
  * this package's own built host row.
  *
@@ -66,6 +66,23 @@ import SqliteSessionQueryEngine from '@deepseek-ai/dsh-session-query-sqlite'
 import SubagentRuntime from '@deepseek-ai/dsh-subagent'
 import BasicCompactionEngine from '@deepseek-ai/dsh-compaction-basic'
 import ToolResultPruner from '@deepseek-ai/dsh-compaction-tool-result-pruner'
+import GoalService from '@deepseek-ai/dsh-goal'
+import ScheduleService from '@deepseek-ai/dsh-schedule'
+
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    /**
+     * The Web embedding's Session controller.
+     *
+     * The deployed Web composition mounts `@deepseek-ai/dsh-api-session-controller`
+     * at the host plane on every supported host line, and the 0.2.1 schedule
+     * domain hard-injects it. This type stands in for that package because this
+     * build does not import it; the value the harness provides is the single
+     * member the schedule domain resolves. See `resolveAgent` below.
+     */
+    sessionController: { resolveAgent(sessionId: unknown): Promise<never> }
+  }
+}
 import * as SpawnProvider from '@deepseek-ai/dsh-subagent-spawn-in-process'
 import * as ForkProvider from '@deepseek-ai/dsh-subagent-fork-in-process'
 import {
@@ -499,6 +516,25 @@ export async function mountPresetHarness(options: PresetHarnessOptions = {}): Pr
     await ctx.plugin(SpawnProvider)
     await ctx.plugin(ForkProvider)
     const fixture = await mountNexusStoreFixture({ ctx })
+    // Host-plane services the kept native preset rows resolve: the goal domain
+    // backs both `/goal` and the model's goal tools, and the schedule domain
+    // backs the scheduled-task tools. The Web profile mounts them on the host
+    // plane — presets own only the command and the tools — so the harness does
+    // the same instead of letting a preset row wait for a service it can never
+    // see. Both mount after the durable store, which the schedule domain writes
+    // through, and before any definition is registered.
+    //
+    // `sessionController` is the Web embedding's own host-plane service, which
+    // the 0.2.1 schedule domain hard-injects. The harness provides only the
+    // member that domain touches — restoring an Agent when a reminder is
+    // delivered — and every case that could reach it refuses loudly instead of
+    // pretending a reminder was handled.
+    ctx.provide('sessionController', {
+      resolveAgent: (sessionId) =>
+        Promise.reject(new Error(`the harness delivers no scheduled reminder (session ${String(sessionId)})`)),
+    })
+    await ctx.plugin(GoalService, {})
+    await ctx.plugin(ScheduleService, {})
     await ctx.plugin(AgentPresetRegistry, { default: 'standard' })
     if (options.collisionToolNames !== undefined && options.collisionToolNames.length > 0) {
       await ctx.plugin(globalToolsPlugin('nexus-collision-tools', options.collisionToolNames))
