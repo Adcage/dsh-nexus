@@ -330,3 +330,5 @@ node <dsh>/lib/runner.js --workspace "<dir>" --temp "<dir>" --mode read-only|wor
 边界（不夸大）：GUI 的像素级渲染未由自动化验证，只把同一份数据来源（`goal`/`plan` 投影、`commands/list`）读了出来，并把这个测试实例开在会话侧栏供目视；客户端视觉检查仍算**未执行**。
 
 发布门禁的一处环境问题：`pnpm pack:plugin` 内嵌 `pnpm check`，本次在该机上连续撞到与改动无关的 Windows `EPERM` rename 抖动（`test/web/results.test.ts`、`test/runtime/store.test.ts` 的原子写竞争，重跑即过），因此 `dist/dsh-nexus-0.1.32.tgz` 是在 `pnpm check` 单独绿过之后用 `pnpm pack` 产出的，并单独核对了 tarball 内容（`lib/` 四份产物 + `cordis.patch.yml` + `package.json`）。
+
+发布后的回归（同一台机、另一个全新 profile `nexus-release`）：用**发布出来的 tag** 安装——`dsh plugin --profile nexus-release add git+https://github.com/Adcage/dsh-nexus.git#v0.1.32`——装到的是 `github:Adcage/dsh-nexus#v0.1.32`，启动后同一份探针得到相同结果：一次真实请求仍是那 17 个工具（`agent`、`ask_user_question`、`create_goal`、`edit`、`get_goal`、`present`、`read`、`schedule_create`、`schedule_edit`、`schedule_list`、`schedule_view`、`shell`、`skill`、`todo_write`、`update_goal`、`web`、`write`），`/goal create …` → `Goal created / Status: active / Rounds: 0/256`，`/plan …` → `Plan mode on`，投影 `goal.phase="active"`、`plan.active=true`。发布产物本身（tag 指向的提交）已按此验证。
