@@ -10,7 +10,8 @@
  * controller asked for.
  *
  * What the scripted backend cannot prove — that a real git-bash/pwsh PTY behaves
- * this way on Windows — stays a Task 14 concern and is never claimed here.
+ * this way on Windows — belongs to the Windows acceptance suite and is not
+ * claimed here.
  *
  * @module dsh-nexus/test/shell/terminals
  */

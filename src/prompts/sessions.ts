@@ -6,7 +6,7 @@
  * makes the runtime independent of the library — editing, emptying or deleting a
  * module never rewrites a session that already runs with it, and a restored
  * session replays its OWN saved text instead of reassembling stored ids against
- * whatever the library holds today (PR-13, PR-16, PR-17).
+ * whatever the library holds today.
  *
  * The rules this module implements:
  *
@@ -37,7 +37,7 @@
  * that write, so it observes the persisted record instead of diverging. And two
  * independently created instances over one store are not serialized against each
  * other — production composition must hold ONE instance across the generations
- * that can overlap (Task 9).
+ * that can overlap.
  *
  * Explicit apply uses the shared library validator also used by console saves
  * and draft previews. Recovery and initialization still read historical saved
@@ -416,7 +416,7 @@ class PromptSessionsHandle implements PromptSessions {
  *
  * One instance owns the per-Agent effective references and the per-session
  * durable queues for one plugin incarnation; production composition (the Nexus
- * preset) creates it once and registers it per Agent scope (Task 9). Two live
+ * preset) creates it once and registers it per Agent scope. Two live
  * instances over one store are not serialized against each other.
  * @param ctx - registration scope; it must reach `agents` to see a live parent.
  * @param store - durable Nexus store.

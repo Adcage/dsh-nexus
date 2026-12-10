@@ -92,7 +92,8 @@ export interface ManagedSandboxFacts {
 
 /**
  * A live ordinary process. Host-only: never placed in `src/protocol.ts` or sent
- * to the console. Task 5 consumes this type for jobs and stop/status control.
+ * to the console. The jobs controller consumes it for background runs and their
+ * stop/status control.
  */
 export interface ManagedProcess {
   /** Opaque id used by cursors and the tool layer; the native job id when one owns the run. */

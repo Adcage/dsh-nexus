@@ -377,7 +377,7 @@ afterAll(async () => {
 function ensureWorkspace(): void {
   if (workspace !== '') return
   mkdirSync(TMP_ROOT, { recursive: true })
-  testRoot = mkdtempSync(join(TMP_ROOT, 'task14-windows-'))
+  testRoot = mkdtempSync(join(TMP_ROOT, 'windows-acceptance-'))
   workspace = join(testRoot, '工作 区')
   mkdirSync(workspace, { recursive: true })
 }

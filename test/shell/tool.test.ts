@@ -8,8 +8,8 @@
  * (`TerminalSessionService`), a real Agent and the real shell-env registry.
  * Only the two *providers* are scripted: the subprocess provider (so no real
  * child process is started) and the terminal backend (so no real PTY is
- * started). Real Windows ConPTY / Git Bash / pwsh behaviour stays a Task 14
- * concern and is never claimed here.
+ * started). Real Windows ConPTY / Git Bash / pwsh behaviour belongs to the
+ * Windows acceptance suite and is never claimed here.
  *
  * @module dsh-nexus/test/shell/tool
  */
@@ -1371,7 +1371,7 @@ describe('shell policy facts and composition', () => {
   })
 })
 
-// Named regressions requested by the Task 5 brief.
+// Named regressions for resource ownership across controller lifecycles.
 describe('named integration regressions', () => {
   it('does_not_reuse_a_terminal_resource_id_after_controller_recreation', async () => {
     const shell = await openShell()

@@ -20,7 +20,7 @@
  * from the native `shellEnv` registry. A model argument can never supply that
  * environment.
  *
- * Composition (Task 9): mount the native job and terminal services in the Nexus
+ * Composition: mount the native job and terminal services in the Nexus
  * realm, call `registerTerminalBackends(ctx, config)` exactly once, then
  * `ctx.tools.register(createShellTool(ctx, config))`. This factory intentionally
  * does not register terminal backends: the explicit registrar is the composition

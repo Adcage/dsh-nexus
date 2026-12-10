@@ -1,5 +1,5 @@
 /**
- * The Nexus persona as the model actually receives it (PR-06…PR-11, PR-14, PR-16).
+ * The Nexus persona as the model actually receives it.
  *
  * Every case drives the real native path: the production AgentLoop builds the
  * request, the shipped `SystemPrompt` registry assembles the sections, and the

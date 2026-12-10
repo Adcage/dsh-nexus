@@ -10,7 +10,7 @@
  * Assembly validates references only — it refuses a repeated selection id, an
  * id the library does not hold, and a library that holds one id twice (choosing
  * one of two would be ambiguous). Module count and byte limits belong to the
- * one library validator that the console save/apply/preview path (Task 10) owns,
+ * one library validator that the console save/apply/preview path owns,
  * so limits are not duplicated in this seam.
  *
  * @module dsh-nexus/prompts/assemble

@@ -1,5 +1,5 @@
 /**
- * The literal assembly contract of the Nexus persona (PR-02, PR-06…PR-08).
+ * The literal assembly contract of the Nexus persona.
  *
  * These cases are pure unit checks over the real exported functions: the base
  * text is the spec's verbatim pair of paragraphs, selected bodies follow in

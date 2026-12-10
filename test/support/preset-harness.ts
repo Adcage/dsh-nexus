@@ -22,10 +22,10 @@
  *   confinement path run, only the host-side runner is replaced).
  *
  * Consequence stated rather than implied: this harness proves NO actual OS
- * sandbox, NO Windows ConPTY and NO real Git Bash/pwsh7 execution. Those stay
- * Task 4/5/14 evidence. The abstract `SandboxProvider`/`SubprocessRuntime`
- * service definitions are deliberately NOT mounted as if they were loadable
- * implementations.
+ * sandbox, NO Windows ConPTY and NO real Git Bash/pwsh7 execution. Those belong
+ * to the Windows acceptance and integration suites. The abstract
+ * `SandboxProvider`/`SubprocessRuntime` service definitions are deliberately NOT
+ * mounted as if they were loadable implementations.
  *
  * Two environment variables are pinned for the duration of a case —
  * `DSH_HOME` and `DSH_AGENTS_HOME` — so skill and instruction discovery read
