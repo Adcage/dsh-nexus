@@ -22,7 +22,6 @@ import { fileURLToPath } from 'node:url'
 import { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import { MessageId, ToolCallId } from '@deepseek-ai/dsh-llm'
-import type { Config as SystemPromptConfig } from '@deepseek-ai/dsh-system-prompt'
 import type { ToolDefinition, ToolExecutionResult } from '@deepseek-ai/dsh-tools'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import type { GenerateOptions, StreamChunk } from '@deepseek-ai/dsh-llm'
@@ -38,6 +37,7 @@ import { executeOnce } from './execute.ts'
 import {
   mountAgentLoopTestDependencies,
   mountAgentLoopTestHarness,
+  type AgentLoopTestDependenciesOptions,
   type AgentLoopTestHarness,
 } from '@deepseek-ai/dsh-agent-loop-testkit'
 import {
@@ -92,7 +92,7 @@ export interface SubagentHarnessOptions {
    * deployment persona here so it can prove a scoped section shadows exactly
    * that named contribution.
    */
-  readonly systemPrompt?: SystemPromptConfig
+  readonly systemPrompt?: AgentLoopTestDependenciesOptions['systemPrompt']
 }
 
 /** One mounted native child composition. */

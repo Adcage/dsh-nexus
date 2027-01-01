@@ -3,22 +3,15 @@
 /**
  * Type-check and build this bundle against every host line it supports.
  *
- * A bundle is installed into whatever DSH version a profile runs, and the host
- * API moved between 0.2.1-rc.2, 0.2.2-rc.x and 0.2.3-alpha.x. The default gate
- * (`pnpm check`) pins one line; this matrix proves the same sources still
- * compile and build on the others.
-
+ * A bundle is installed into whatever DSH version a profile runs. The default gate
+ * (`pnpm check`) pins one line; this matrix proves the same sources compile,
+ * build and pass the offline suite in a clean install of every supported host line.
+ *
  * Each line is exercised in a throwaway copy of the working tree: dependency
  * versions and the lockfile are rewritten per line, so the repository's own
  * install is never touched.
  *
- * The 0.2.1 line type-checks `src/` only. Its `FileSystem` has no
- * patch/delete/move members, so the test doubles cannot typecheck there; the
- * shim still has to compile, and `lib/` is what the host loads. With `--run`
- * that line still executes the offline suite (vitest strips types), which is
- * how its runtime behaviour is checked at all.
- *
- * Usage: node scripts/typecheck-matrix.mjs [--keep] [--run] [--line=0.2.2-rc.5]
+ * Usage: node scripts/typecheck-matrix.mjs [--keep] [--run] [--line=0.3.0-rc.5]
  * @module dsh-nexus/scripts/typecheck-matrix
  */
 
@@ -32,38 +25,12 @@ const ROOT = resolve(import.meta.dirname, '..')
 /** One supported host line and the versions that line needs. */
 const LINES = [
   {
-    name: '0.2.1-rc.2',
-    host: '0.2.1-rc.2',
-    cordis: '~4.0.5',
-    loader: '1.0.6',
-    group: '1.0.5',
-    schemastery: '3.18.5',
-    zod: '4.4.3',
-    testSources: false,
-    // The patching helper only exists from 0.2.2 on; the 0.2.1 line borrows a
-    // later build of it, because `applyHunks` is a pure function with no host
-    // coupling.
-    fsPatch: '0.2.2-rc.5',
-    drop: [],
-  },
-  {
-    name: '0.2.2-rc.5',
-    host: '0.2.2-rc.5',
-    cordis: '~4.1.0',
-    loader: '1.1.0',
-    group: '1.1.0',
-    schemastery: '3.19.0',
-    zod: '4.6.6',
-    testSources: true,
-    drop: [],
-  },
-  {
-    name: '0.2.3-alpha.3',
-    host: '0.2.3-alpha.3',
-    cordis: '~4.2.0-alpha.2',
-    loader: '1.2.0-alpha.2',
-    group: '1.2.0-alpha.2',
-    schemastery: '3.19.0',
+    name: '0.3.0-rc.5',
+    host: '0.3.0-rc.5',
+    cordis: '~4.2.1',
+    loader: '~1.2.1',
+    group: '~1.2.1',
+    schemastery: '~3.20.1',
     zod: '4.6.6',
     testSources: true,
     drop: [],

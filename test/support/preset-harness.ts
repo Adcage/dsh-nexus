@@ -48,7 +48,6 @@ import { MessageId, ToolCallId } from '@deepseek-ai/dsh-llm'
 import { SessionId } from '@deepseek-ai/dsh-session'
 import type { PresetDefinition } from '@deepseek-ai/dsh-agent-preset-registry'
 import AgentPresetRegistry from '@deepseek-ai/dsh-agent-preset-registry'
-import type { Config as SystemPromptConfig } from '@deepseek-ai/dsh-system-prompt'
 import { defineTool, type ToolExecutionResult } from '@deepseek-ai/dsh-tools'
 import SandboxPolicyService from '@deepseek-ai/dsh-sandbox-policy'
 import { apply as applyShellEnv } from '@deepseek-ai/dsh-shell-env'
@@ -88,6 +87,7 @@ import * as ForkProvider from '@deepseek-ai/dsh-subagent-fork-in-process'
 import {
   mountAgentLoopTestDependencies,
   mountAgentLoopTestHarness,
+  type AgentLoopTestDependenciesOptions,
   type AgentLoopTestHarness,
 } from '@deepseek-ai/dsh-agent-loop-testkit'
 import {
@@ -163,7 +163,7 @@ export interface PresetHarnessOptions {
    */
   readonly webSearchError?: Error
   /** System-prompt configuration for the mounted registry. */
-  readonly systemPrompt?: SystemPromptConfig
+  readonly systemPrompt?: AgentLoopTestDependenciesOptions['systemPrompt']
   /**
    * Script the process-spawn boundary for a case that must own a range the
    * provider cannot clean (a hanging or never-confirmed process). Default: the

@@ -27,7 +27,7 @@
 import type { Agent, AgentRegistry } from '@deepseek-ai/dsh-agent'
 import type { ContentBlock } from '@deepseek-ai/dsh-llm'
 import type { SessionId } from '@deepseek-ai/dsh-session'
-import type { SubagentActivation, SubagentRuntime } from '@deepseek-ai/dsh-subagent'
+import type { SubagentActivation, SubagentProvider, SubagentRuntime } from '@deepseek-ai/dsh-subagent'
 import type { CallOwner } from '../runtime/owner.ts'
 
 /** One direct child, as the native catalog reports it. */
@@ -90,6 +90,20 @@ interface ScopedActivations {
 /** The 0.2.1 live-agent ownership predicate. */
 interface ScopedOwnership {
   isOwnedBy?(id: SessionId, owner: Agent): boolean
+}
+
+/**
+ * Whether a registered subagent provider runs continuable local children.
+ *
+ * - 0.3.0+: providers declare the boolean flag `continuable: true` and the
+ *   subagent runtime owns child creation directly.
+ * - 0.2.1–0.2.3: providers implemented `prepareContinuable()`.
+ * @param provider - registered subagent provider.
+ * @returns true when children created through this provider are continuable.
+ */
+export function isContinuableProvider(provider: SubagentProvider): boolean {
+  const shape = provider as unknown as { continuable?: unknown; prepareContinuable?: unknown }
+  return shape.continuable === true || typeof shape.prepareContinuable === 'function'
 }
 
 /**

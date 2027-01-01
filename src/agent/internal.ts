@@ -56,7 +56,7 @@ import { NexusError } from '../runtime/errors.ts'
 import type { CallOwner } from '../runtime/owner.ts'
 import type { ChildPolicy, RuntimeSettings } from '../protocol.ts'
 import type { NexusStore } from '../storage/store.ts'
-import { countLiveChildren, listDirectChildren, releaseChild, startChild } from './host-compat.ts'
+import { countLiveChildren, isContinuableProvider, listDirectChildren, releaseChild, startChild } from './host-compat.ts'
 import { admitChildPolicy, type ChildAccess } from './policy.ts'
 import { takeUtf8Prefix } from '../shell/output.ts'
 
@@ -291,7 +291,7 @@ export function resolveChildProvider(ctx: Context, context: ChildContext): strin
       `cannot use provider "${context}": it declares inheritsParentContext=${provider.inheritsParentContext}, but a "${context}" child is ${inherits ? 'seeded with the parent conversation' : 'independent'}`,
     )
   }
-  if (provider.prepareContinuable === undefined) {
+  if (!isContinuableProvider(provider)) {
     throw new NexusError(
       'UNSUPPORTED_CAPABILITY',
       `cannot use provider "${context}": it is not continuable, so the child could not be listed, read, messaged or continued`,
