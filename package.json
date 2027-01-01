@@ -1,7 +1,18 @@
 {
-  "name": "dsh-nexus",
-  "version": "0.3.0",
+  "name": "@adcage/dsh-nexus",
+  "version": "0.3.1",
   "description": "Nexus preset, core tools, system-prompt modules and console for the DeepSeek Harness",
+  "publishConfig": {
+    "access": "public"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Adcage/dsh-nexus.git"
+  },
+  "homepage": "https://github.com/Adcage/dsh-nexus#readme",
+  "bugs": {
+    "url": "https://github.com/Adcage/dsh-nexus/issues"
+  },
   "keywords": [
     "deepseek-harness",
     "dsh",

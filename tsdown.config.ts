@@ -66,7 +66,7 @@ const clientConfig: UserConfig = {
   }],
   outputOptions: {
     entryFileNames: 'client.js',
-    banner: 'window.__ModuleLoader__.load({ id: "dsh-nexus", factory: (require) => {',
+    banner: 'window.__ModuleLoader__.load({ id: "@adcage/dsh-nexus", factory: (require) => {',
     footer: 'return module.exports; } });',
     intro: 'var module = { exports: {} }; var exports = module.exports;',
   },

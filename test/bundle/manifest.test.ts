@@ -43,8 +43,8 @@ function read(path: string): string {
 const manifest = JSON.parse(read('package.json')) as Manifest
 
 describe('dsh-nexus package identity', () => {
-  it('is a dual-half bundle named dsh-nexus', () => {
-    expect(manifest.name).toBe('dsh-nexus')
+  it('is a dual-half bundle named @adcage/dsh-nexus', () => {
+    expect(manifest.name).toBe('@adcage/dsh-nexus')
     expect(manifest.type).toBe('module')
     expect(manifest.exports['.']).toBeDefined()
     expect(manifest.exports['./client']).toBe('./lib/client.js')
@@ -88,10 +88,10 @@ describe('dsh-nexus package identity', () => {
 describe('cordis.patch.yml row identity', () => {
   const patch = read('cordis.patch.yml')
 
-  it('inserts exactly one top-level row named after the package', () => {
+  it('inserts exactly one top-level row targeting the package specifier', () => {
     const rows = [...patch.matchAll(/^\s*-?\s*id:\s*(\S+)\s*$/gm)].map((match) => match[1])
     expect(rows).toEqual(['dsh-nexus'])
     const names = [...patch.matchAll(/^\s*name:\s*'?([^'\n]+)'?\s*$/gm)].map((match) => match[1])
-    expect(names).toEqual(['dsh-nexus'])
+    expect(names).toEqual(['@adcage/dsh-nexus'])
   })
 })

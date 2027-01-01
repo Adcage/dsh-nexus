@@ -51,7 +51,8 @@ mkdirSync(`${packageRoot}${destination}`, { recursive: true })
 runPnpm(['run', 'check'])
 runPnpm(['pack', '--pack-destination', destination])
 
-const tarball = `${packageRoot}${destination}/${manifest.name}-${manifest.version}.tgz`
+const tarballName = manifest.name.replace(/^@/, '').replace('/', '-')
+const tarball = `${packageRoot}${destination}/${tarballName}-${manifest.version}.tgz`
 if (!existsSync(tarball)) {
   console.error(`pack: pnpm pack did not produce ${tarball}`)
   process.exit(1)

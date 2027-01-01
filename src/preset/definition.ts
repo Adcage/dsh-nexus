@@ -59,7 +59,7 @@ export const NEXUS_PRESET_NAME = 'Nexus'
 export const NEXUS_PRESET_ROW_ID = 'dsh-nexus-runtime'
 
 /** Module specifier of the preset contribution sub-entry. */
-export const NEXUS_PRESET_ENTRY = 'dsh-nexus/preset'
+export const NEXUS_PRESET_ENTRY = '@adcage/dsh-nexus/preset'
 
 /** Roster position: after the native `standard` preset (order 1). */
 export const NEXUS_PRESET_ORDER = 2

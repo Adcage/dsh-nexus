@@ -72,7 +72,7 @@ function check(label, passed, detail) {
 }
 
 const manifest = readJson('package.json')
-check('package name is dsh-nexus', manifest.name === 'dsh-nexus', manifest.name)
+check('package name is @adcage/dsh-nexus', manifest.name === '@adcage/dsh-nexus', manifest.name)
 
 const patchPath = manifest.dsh?.bundle?.patch
 check('dsh.bundle.patch is declared', typeof patchPath === 'string', patchPath)
@@ -87,8 +87,10 @@ check('exports "./package.json" is declared', manifest.exports?.['./package.json
 if (typeof patchPath === 'string' && existsSync(`${packageRoot}${patchPath}`)) {
   const patch = readFileSync(`${packageRoot}${patchPath}`, 'utf8')
   const rowIds = [...patch.matchAll(/^\s*-?\s*id:\s*(\S+)\s*$/gm)].map((match) => match[1])
+  const rowNames = [...patch.matchAll(/^\s*name:\s*'?([^'\n]+)'?\s*$/gm)].map((match) => match[1])
   check('the patch inserts one row', rowIds.length === 1, rowIds.join(', '))
-  check('the row id equals the package name', rowIds[0] === manifest.name, rowIds[0])
+  check('the row id is dsh-nexus', rowIds[0] === 'dsh-nexus', rowIds[0])
+  check('the row specifier equals the package name', rowNames[0] === manifest.name, rowNames[0])
 }
 
 for (const artifact of ['lib/index.js', 'lib/preset/index.js', 'lib/client.js']) {

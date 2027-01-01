@@ -4,9 +4,10 @@
 #
 # The row id is the plugin's identity in the composed tree and the id targeted by
 # user patches in `<profile>/cordis.patch.yml`. Renaming it breaks those
-# overrides, so it is fixed: package name, row id and host `name` are all
-# `dsh-nexus`. The browser half is loaded by the `dsh.client` declaration in
-# package.json, not by a second row.
+# overrides, so row id and host `name` stay `dsh-nexus`, while the module
+# specifier matches the published npm package `@adcage/dsh-nexus`. The browser
+# half is loaded by the `dsh.client` declaration in package.json, not by a
+# second row.
 - insert:
     - id: dsh-nexus
-      name: 'dsh-nexus'
+      name: '@adcage/dsh-nexus'

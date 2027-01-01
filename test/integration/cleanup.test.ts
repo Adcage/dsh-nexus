@@ -201,7 +201,7 @@ describe('lifecycle and cleanup', () => {
       // The definition is composed again in its own generation scope (the host
       // realm never carries the Nexus tools), and a new session sees them.
       expect((await harness.presetRows(NEXUS_PRESET_ID)).map((row) => row.moduleName)).toContain(
-        'dsh-nexus/preset',
+        '@adcage/dsh-nexus/preset',
       )
       const again = await harness.createAgent('lifecycle-agent-2', NEXUS_PRESET_ID)
       await harness.runTurn(again, 'again')

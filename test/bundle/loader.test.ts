@@ -17,7 +17,7 @@ import { createClientHost, defaultBundlePath, type FakeClientContext } from '../
 import { DEFAULT_SETTINGS } from '../../src/runtime/defaults.ts'
 
 const bundlePath = defaultBundlePath()
-const packageName = 'dsh-nexus'
+const packageName = '@adcage/dsh-nexus'
 
 /**
  * The bundle asks the deployment which cards to draw; the product default is the
